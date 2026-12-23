@@ -1,0 +1,173 @@
+{
+  "default_dataset": "qc_headless.csv",
+  "analyses": {
+    "msaType1Gauge": {
+      "options": {
+        "measurement": "Meas1",
+        "referenceValue": 12.0,
+        "toleranceRange": 10.0,
+        "biasTable": true,
+        "tTest": true,
+        "runChart": true,
+        "histogram": true
+      }
+    },
+    "msaGaugeRR": {
+      "options": {
+        "dataFormat": "longFormat",
+        "measurementLongFormat": "Meas1",
+        "partLongFormat": "Part",
+        "operatorLongFormat": "Operator",
+        "anova": true,
+        "rChart": true,
+        "xBarChart": true,
+        "varianceComponentsGraph": true
+      }
+    },
+    "msaGaugeRRnonrep": {
+      "options": {
+        "dataFormat": "longFormat",
+        "measurementLongFormat": "Meas1",
+        "partLongFormat": "NestedPart",
+        "operatorLongFormat": "Operator",
+        "anova": true,
+        "rChart": true,
+        "xBarChart": true
+      }
+    },
+    "msaGaugeLinearity": {
+      "options": {
+        "part": "Part",
+        "standard": "RefValue",
+        "measurement": "Meas1",
+        "biasTable": true,
+        "linearityTable": true,
+        "linearityAndBiasPlot": true
+      }
+    },
+    "msaAttribute": {
+      "options": {
+        "dataFormat": "longFormat",
+        "measurementLongFormat": "AttrRating",
+        "partLongFormat": "Part",
+        "operatorLongFormat": "Operator",
+        "standardLongFormat": "AttrStd",
+        "cohensKappa": true,
+        "fleissKappa": true
+      }
+    },
+    "msaTestRetest": {
+      "options": {
+        "dataFormat": "wideFormat",
+        "measurementsWideFormat": ["Meas1", "Meas2"],
+        "partWideFormat": "UniquePart",
+        "repeatabilityAndReproducibilityTable": true,
+        "rChart": true,
+        "tolerance": true,
+        "toleranceValue": 5.0
+      }
+    },
+    "probabilityOfDetection": {
+      "options": {
+        "covariate": "CrackSize",
+        "outcome": ["Detected"],
+        "modelSummaryTable": true,
+        "detectionPlot": true
+      }
+    },
+    "variablesChartsSubgroups": {
+      "options": {
+        "dataFormat": "wideFormat",
+        "measurementsWideFormat": ["Meas1", "Meas2", "Meas3"],
+        "stagesWideFormat": "Stage",
+        "chartType": "xBarAndR"
+      }
+    },
+    "variablesChartsIndividuals": {
+      "options": {
+        "measurement": "Meas1",
+        "stage": "Stage",
+        "autocorrelationFunction": true
+      }
+    },
+    "attributesCharts": {
+      "options": {
+        "defectiveOrDefect": "Defects",
+        "total": "SampleSize",
+        "attributesChart": "defectives",
+        "attributesChartDefectivesChartType": "laneyPPrimeChart"
+      }
+    },
+    "timeWeightedCharts": {
+      "options": {
+        "dataFormat": "wideFormat",
+        "measurementsWideFormat": ["Meas1", "Meas2", "Meas3"],
+        "cumulativeSumChart": true,
+        "exponentiallyWeightedMovingAverageChart": true
+      }
+    },
+    "rareEventCharts": {
+      "options": {
+        "variable": "RareGap",
+        "dataType": "dataTypeInterval",
+        "dataTypeIntervalType": "days",
+        "gChart": false,
+        "tChart": true,
+        "tChartDistribution": "weibull"
+      }
+    },
+    "multivariateControlCharts": {
+      "options": {
+        "variables": ["Meas1", "Meas2", "Meas3"],
+        "stage": "Stage",
+        "tSquaredValuesTable": true,
+        "covarianceMatrixTable": true,
+        "tsqColumn": "Hotelling_T2"
+      }
+    },
+    "processCapabilityStudies": {
+      "options": {
+        "dataFormat": "wideFormat",
+        "measurementsWideFormat": ["Meas1", "Meas2", "Meas3"],
+        "controlChart": true,
+        "histogram": true,
+        "probabilityPlot": true,
+        "normalCapabilityAnalysis": true,
+        "lowerSpecificationLimit": true,
+        "lowerSpecificationLimitValue": 8.0,
+        "upperSpecificationLimit": true,
+        "upperSpecificationLimitValue": 16.0
+      }
+    },
+    "doeFactorial": {
+      "options": {
+        "factorialType": "factorialTypeDefault",
+        "numberOfCategorical": 3,
+        "selectedRow": 0,
+        "selectedCol": 0,
+        "displayDesign": true,
+        "showAliasStructure": true
+      }
+    },
+    "doeResponseSurfaceMethodology": {
+      "options": {
+        "designType": "centralCompositeDesign",
+        "numberOfContinuous": 3,
+        "selectedRow": 0,
+        "selectedCol": 0,
+        "displayDesign": true
+      }
+    },
+    "doeAnalysis": {
+      "options": {
+        "designType": "factorialDesign",
+        "dependentFactorial": ["ResponseY"],
+        "continuousFactorsFactorial": ["FactorA", "FactorB", "FactorC"],
+        "highestOrder": true,
+        "order": 2,
+        "tableEquation": true,
+        "plotPareto": true
+      }
+    }
+  }
+}
