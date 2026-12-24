@@ -27,6 +27,8 @@ import jasp
 from ._common import (
     ControlChartRulesMixin,
     QcDataError,
+    _temporal_index_axis,
+    append_unit_to_title,
     build_control_chart_plot,
     coerce_float,
     coerce_int,
@@ -41,9 +43,11 @@ from ._common import (
     decode_col,
     get_rule_list_individual_charts,
     get_rule_list_subgroup_charts,
+    is_temporal_column,
     qc_remove_trailing_empty_rows,
     remove_observations_without_stage_manual_subgroups,
     reshape_subgroup_long_to_wide,
+    resolve_measurement_unit,
     safe_float,
     slug,
 )
@@ -517,7 +521,10 @@ def variables_charts_subgroups(
             cols_needed.append(c)
     df = data.select(cols_needed).to_polars()
 
-    mat = np.column_stack([col_to_float_array(df.get_column(c)) for c in measurements])
+    meas_unit = resolve_measurement_unit(data, df, *measurements)
+    label_src_col = axis_col if wide_format else (subgroup_col if opts.subgroup_size_type == "groupingVariable" else "")
+    is_temp_labels = is_temporal_column(data, df, label_src_col)
+    mat = np.column_stack([col_to_float_array(df.get_column(c), duration_unit=meas_unit) for c in measurements])
     if _has_infinity(mat):
         report.callout(
             "infinity_error",
@@ -705,6 +712,9 @@ def variables_charts_subgroups(
         x_axis_title=x_axis_title,
         phase2=bool(opts.known_parameters),
         warning_limits=bool(opts.warning_limits),
+        axis_labels=axis_labels,
+        is_temporal_labels=is_temp_labels,
+        y_unit=meas_unit,
         title="X-bar chart",
         width=580,
         height=260,
@@ -714,6 +724,9 @@ def variables_charts_subgroups(
         second_plot_type,
         x_axis_title=x_axis_title,
         phase2=bool(opts.known_parameters),
+        axis_labels=axis_labels,
+        is_temporal_labels=is_temp_labels,
+        y_unit=meas_unit,
         title=f"{second_plot_type} chart",
         width=580,
         height=260,
@@ -825,7 +838,9 @@ def variables_charts_individuals(
     cols_needed = list(dict.fromkeys(cols_needed))
     df = data.select(cols_needed).to_polars()
 
-    vals = col_to_float_array(df.get_column(opts.measurement))
+    meas_unit = resolve_measurement_unit(data, df, opts.measurement)
+    is_temp_labels = is_temporal_column(data, df, opts.axis_labels)
+    vals = col_to_float_array(df.get_column(opts.measurement), duration_unit=meas_unit)
     if _has_infinity(vals):
         report.callout(
             "infinity_error",
@@ -962,6 +977,9 @@ def variables_charts_individuals(
                 i_calc,
                 "I",
                 x_axis_title=x_axis_title,
+                axis_labels=table_labels,
+                is_temporal_labels=is_temp_labels,
+                y_unit=meas_unit,
                 title="Individuals chart",
                 width=580,
                 height=260,
@@ -970,6 +988,9 @@ def variables_charts_individuals(
                 mr_calc,
                 "MR",
                 x_axis_title=x_axis_title,
+                axis_labels=table_labels,
+                is_temporal_labels=is_temp_labels,
+                y_unit=meas_unit,
                 title="Moving range chart",
                 width=580,
                 height=260,
@@ -1373,8 +1394,10 @@ def _build_attributes_single_plot(
     res: dict[str, Any],
     *,
     y_title: str,
+    x_axis_title: str = "Sample",
     title: str = "",
     sample_labels: list[str] | None = None,
+    is_temporal_labels: bool = False,
     width: int = 580,
     height: int = 320,
 ) -> alt.LayerChart:
@@ -1404,7 +1427,34 @@ def _build_attributes_single_plot(
     pad = (ymax - ymin) * 0.12 if ymax > ymin else 0.5
     y_domain = [ymin - pad, ymax + pad]
 
-    x_enc = alt.X("sample:Q", title="Sample", scale=alt.Scale(domain=x_domain))
+    x_axis_obj: alt.Axis | None = None
+    if is_temporal_labels and sample_labels and len(sample_labels) == len(samples) and len(samples) > 0:
+        import json as _json
+
+        n_s = len(samples)
+        max_ticks = 6
+        if n_s <= max_ticks:
+            pick_idxs = list(range(n_s))
+        else:
+            step = max(1, (n_s - 1) // (max_ticks - 1))
+            pick_idxs = list(range(0, n_s, step))
+            if pick_idxs[-1] != n_s - 1:
+                if (n_s - 1 - pick_idxs[-1]) < max(1, step // 2) and len(pick_idxs) > 1:
+                    pick_idxs[-1] = n_s - 1
+                else:
+                    pick_idxs.append(n_s - 1)
+        tick_vals = [int(samples[idx]) for idx in pick_idxs]
+        expr_parts = [
+            f"datum.value == {int(samples[idx])} ? {_json.dumps(str(sample_labels[idx]), ensure_ascii=False)}"
+            for idx in pick_idxs
+        ]
+        x_axis_obj = alt.Axis(values=tick_vals, labelExpr=" : ".join(expr_parts) + " : ''", labelAngle=-25)
+    x_axis_kw: dict[str, Any] = {"axis": x_axis_obj} if x_axis_obj is not None else {}
+
+    def _ax(field: str = "sample:Q") -> alt.X:
+        return alt.X(field, title=x_axis_title, scale=alt.Scale(domain=x_domain), **x_axis_kw)
+
+    x_enc = _ax("sample:Q")
     y_scale = alt.Scale(domain=y_domain)
 
     layers: list[alt.Chart] = []
@@ -1415,7 +1465,7 @@ def _build_attributes_single_plot(
         alt.Chart(cl_df)
         .mark_line(color="#2ca02c", strokeWidth=1.8, clip=True)
         .encode(
-            x=alt.X("x:Q", title="Sample", scale=alt.Scale(domain=x_domain)),
+            x=_ax("x:Q"),
             y=alt.Y("y:Q", title=y_title, scale=y_scale),
         )
     )
@@ -1435,7 +1485,7 @@ def _build_attributes_single_plot(
             alt.Chart(lim_df)
             .mark_line(color="#d62728", strokeWidth=1.8, strokeDash=[5, 4], clip=True)
             .encode(
-                x=alt.X("x:Q", title="Sample", scale=alt.Scale(domain=x_domain)),
+                x=_ax("x:Q"),
                 y=alt.Y("y:Q", title=y_title, scale=y_scale),
                 detail="which:N",
             )
@@ -1466,7 +1516,7 @@ def _build_attributes_single_plot(
                 alt.Chart(step_df)
                 .mark_line(interpolate="step-after", color="#d62728", strokeWidth=1.8, strokeDash=[5, 4], clip=True)
                 .encode(
-                    x=alt.X("x:Q", title="Sample", scale=alt.Scale(domain=x_domain)),
+                    x=_ax("x:Q"),
                     y=alt.Y(f"{col_name}:Q", title=y_title, scale=y_scale),
                     detail="run:N",
                 )
@@ -1514,7 +1564,7 @@ def _build_attributes_single_plot(
                 legend=None,
             ),
             tooltip=[
-                alt.Tooltip("label:N", title="Sample"),
+                alt.Tooltip("label:N", title=x_axis_title),
                 alt.Tooltip("value:Q", title=y_title, format=".4g"),
                 alt.Tooltip("status:N", title="Status"),
             ],
@@ -1524,7 +1574,7 @@ def _build_attributes_single_plot(
         alt.Chart(lbl_df)
         .mark_text(align="left", dx=3, fontSize=10, clip=True)
         .encode(
-            x=alt.X("x:Q", title="Sample", scale=alt.Scale(domain=x_domain)),
+            x=_ax("x:Q"),
             y=alt.Y("y:Q", title=y_title, scale=y_scale),
             text="label:N",
         )
@@ -1619,6 +1669,8 @@ def attributes_charts(
     d_raw = col_to_float_array(df.get_column(opts.defective_or_defect))
     n_raw = col_to_float_array(df.get_column(opts.total))
     ts_raw = col_to_str_list(df.get_column(opts.time_stamp)) if opts.time_stamp else None
+    is_temp_ts = is_temporal_column(data, df, opts.time_stamp)
+    ts_x_title = decode_col(data, opts.time_stamp) if (opts.time_stamp and is_temp_ts) else "Sample"
 
     # Only missing counts or sample sizes omit a sample; Inf stays for validation error check!
     missing_mask = np.isnan(d_raw) | np.isnan(n_raw)
@@ -1700,8 +1752,10 @@ def attributes_charts(
         i_plot = _build_attributes_single_plot(
             calc["i"],
             y_title="Proportion",
+            x_axis_title=ts_x_title,
             title="Individuals chart",
             sample_labels=axis_labels,
+            is_temporal_labels=is_temp_ts,
             width=580,
             height=260,
         )
@@ -1710,8 +1764,10 @@ def attributes_charts(
         mr_plot = _build_attributes_single_plot(
             calc["mr"],
             y_title="Moving Range",
+            x_axis_title=ts_x_title,
             title="Moving range chart",
             sample_labels=mr_labels,
+            is_temporal_labels=is_temp_ts,
             width=580,
             height=260,
         )
@@ -1721,8 +1777,10 @@ def attributes_charts(
         chart_obj = _build_attributes_single_plot(
             calc,
             y_title=y_title,
+            x_axis_title=ts_x_title,
             title=plot_title,
             sample_labels=axis_labels,
+            is_temporal_labels=is_temp_ts,
             width=580,
             height=320,
         )
@@ -1946,7 +2004,9 @@ def time_weighted_charts(
     cols_needed = list(dict.fromkeys(c for c in (*measurements, stages_col, axis_col, subgroup_col) if c))
     df = data.select(cols_needed).to_polars()
 
-    mat = np.column_stack([col_to_float_array(df.get_column(c)) for c in measurements])
+    meas_unit = resolve_measurement_unit(data, df, *measurements)
+    is_temp_labels = is_temporal_column(data, df, axis_col or subgroup_col)
+    mat = np.column_stack([col_to_float_array(df.get_column(c), duration_unit=meas_unit) for c in measurements])
     if _has_infinity(mat):
         report.callout(
             "infinity_error",
@@ -2097,6 +2157,9 @@ def time_weighted_charts(
                 "cusum",
                 x_axis_title=x_axis_title,
                 phase2=cusum_phase2,
+                axis_labels=axis_labels,
+                is_temporal_labels=is_temp_labels,
+                y_unit=meas_unit,
                 title="Cumulative sum chart",
                 width=580,
                 height=320,
@@ -2157,6 +2220,9 @@ def time_weighted_charts(
                 "ewma",
                 x_axis_title=x_axis_title,
                 phase2=ewma_phase2,
+                axis_labels=axis_labels,
+                is_temporal_labels=is_temp_labels,
+                y_unit=meas_unit,
                 title="Exponentially weighted moving average chart",
                 width=580,
                 height=320,
@@ -2487,22 +2553,86 @@ def rare_event_charts(
     cols_needed = list(dict.fromkeys(c for c in (opts.variable, opts.stage) if c))
     df = data.select(cols_needed).to_polars()
 
+    var_ser = df.get_column(opts.variable)
+    var_dtype = var_ser.dtype
+    is_native_date = var_dtype == pl.Date or isinstance(var_dtype, pl.Date)
+    is_native_datetime = isinstance(var_dtype, pl.Datetime)
+    is_native_time = var_dtype == pl.Time or isinstance(var_dtype, pl.Time)
+    is_native_duration = isinstance(var_dtype, pl.Duration)
+    is_native_temporal = is_native_date or is_native_datetime or is_native_time
+
     is_datetime_mode = opts.data_type == "dataTypeDates"
     is_interval_time = opts.data_type == "dataTypeInterval" and opts.data_type_interval_type == "time"
 
     stage_raw: list[str | None] | None = col_to_str_list(df.get_column(opts.stage)) if opts.stage else None
+    rare_axis_labels: list[str] | None = None
+    rare_x_title = "Sample"
+    rare_is_temp = False
 
-    if is_datetime_mode or is_interval_time:
-        var_str_raw = col_to_str_list(df.get_column(opts.variable))
+    if is_datetime_mode and is_native_temporal:
+        raw_vals = var_ser.to_list()
+        formatted_vals = col_to_str_list(var_ser)
+        keep = [
+            i
+            for i in range(len(raw_vals))
+            if raw_vals[i] is not None and (stage_raw is None or stage_raw[i] is not None)
+        ]
+        parsed_dts: list[datetime.datetime | None] = []
+        for i in keep:
+            v = raw_vals[i]
+            if isinstance(v, datetime.datetime):
+                parsed_dts.append(v.replace(tzinfo=None) if v.tzinfo is not None else v)
+            elif isinstance(v, datetime.date):
+                parsed_dts.append(datetime.datetime(v.year, v.month, v.day))
+            elif isinstance(v, datetime.time):
+                parsed_dts.append(datetime.datetime(_DEFAULT_LEAP_YEAR, 1, 1, v.hour, v.minute, v.second, v.microsecond))
+            else:
+                parsed_dts.append(None)
+        stage_vals: list[str | None] | None = [stage_raw[i] for i in keep] if stage_raw is not None else None
+        rare_axis_labels = [formatted_vals[i] or str(idx + 1) for idx, i in enumerate(keep)]
+        rare_x_title = decode_col(data, opts.variable) or "Sample"
+        rare_is_temp = True
+    elif is_native_duration and not is_datetime_mode:
+        # Native Duration interval column: convert cleanly to selected interval unit or column duration_unit
+        dur_unit_map = {"days": "d", "hours": "h"}
+        req_unit = dur_unit_map.get(opts.data_type_interval_type)
+        if req_unit is None:
+            meta_v = data.column_meta(opts.variable) if opts.variable in data.columns else None
+            raw_du = (meta_v.duration_unit or "").strip().lower() if meta_v is not None else ""
+            req_unit = raw_du if raw_du in ("ms", "s", "min", "h", "d") else "s"
+        var_num_raw = col_to_float_array(var_ser, duration_unit=req_unit)
+        keep = [
+            i
+            for i in range(len(var_num_raw))
+            if np.isfinite(var_num_raw[i]) and (stage_raw is None or stage_raw[i] is not None)
+        ]
+        var_num = var_num_raw[keep]
+        stage_vals = [stage_raw[i] for i in keep] if stage_raw is not None else None
+        unit_name_map = {"ms": "milliseconds", "s": "seconds", "min": "minutes", "h": "hours", "d": "days"}
+        native_dur_unit_label = unit_name_map.get(req_unit, req_unit)
+    elif is_interval_time and is_native_time:
+        raw_vals = var_ser.to_list()
+        keep = [
+            i
+            for i in range(len(raw_vals))
+            if raw_vals[i] is not None and (stage_raw is None or stage_raw[i] is not None)
+        ]
+        parsed_dts = [
+            datetime.datetime(_DEFAULT_LEAP_YEAR, 1, 1, raw_vals[i].hour, raw_vals[i].minute, raw_vals[i].second, raw_vals[i].microsecond)
+            for i in keep
+        ]
+        stage_vals = [stage_raw[i] for i in keep] if stage_raw is not None else None
+    elif is_datetime_mode or is_interval_time:
+        var_str_raw = col_to_str_list(var_ser)
         keep = [
             i
             for i in range(len(var_str_raw))
             if var_str_raw[i] is not None and (stage_raw is None or stage_raw[i] is not None)
         ]
         var_str = [var_str_raw[i] for i in keep]
-        stage_vals: list[str | None] | None = [stage_raw[i] for i in keep] if stage_raw is not None else None
+        stage_vals = [stage_raw[i] for i in keep] if stage_raw is not None else None
     else:
-        var_num_raw = col_to_float_array(df.get_column(opts.variable))
+        var_num_raw = col_to_float_array(var_ser)
         if _has_infinity(var_num_raw):
             report.callout(
                 "infinity_error",
@@ -2521,15 +2651,16 @@ def rare_event_charts(
 
     # Parse / compute intervals and unit
     if is_datetime_mode:
-        parsed_dts = [
-            _parse_single_datetime(
-                s,
-                structure=opts.data_type_dates_structure,
-                date_fmt=opts.data_type_dates_format_date,
-                time_fmt=opts.data_type_dates_format_time,
-            )
-            for s in var_str
-        ]
+        if not is_native_temporal:
+            parsed_dts = [
+                _parse_single_datetime(
+                    s,
+                    structure=opts.data_type_dates_structure,
+                    date_fmt=opts.data_type_dates_format_date,
+                    time_fmt=opts.data_type_dates_format_time,
+                )
+                for s in var_str
+            ]
         if not any(dt is not None for dt in parsed_dts):
             report.callout(
                 "datetime_parse_error",
@@ -2561,16 +2692,20 @@ def rare_event_charts(
             intervals = intervals_day
             interval_unit = "days"
 
+    elif is_native_duration:
+        intervals = var_num
+        interval_unit = native_dur_unit_label
     elif is_interval_time:
-        parsed_dts = [
-            _parse_single_datetime(
-                s,
-                structure="timeOnly",
-                date_fmt="dm",
-                time_fmt=opts.data_type_interval_time_format,
-            )
-            for s in var_str
-        ]
+        if not is_native_time:
+            parsed_dts = [
+                _parse_single_datetime(
+                    s,
+                    structure="timeOnly",
+                    date_fmt="dm",
+                    time_fmt=opts.data_type_interval_time_format,
+                )
+                for s in var_str
+            ]
         if not any(dt is not None for dt in parsed_dts):
             report.callout(
                 "datetime_parse_error",
@@ -2656,16 +2791,25 @@ def rare_event_charts(
         g_plot = build_control_chart_plot(
             g_calc,
             "g",
-            x_axis_title="Sample",
+            x_axis_title=rare_x_title,
             phase2=g_phase2,
             g_and_t_unit=interval_unit,
+            axis_labels=rare_axis_labels,
+            is_temporal_labels=rare_is_temp,
             title="G chart",
             width=580,
             height=320,
         )
         report.plot("g_chart_plot", "G chart", g_plot, width=580, height=320)
         if not opts.report:
-            _emit_control_chart_table(report, "g_chart_table", g_calc, "g", stage_title=stage_title)
+            _emit_control_chart_table(
+                report,
+                "g_chart_table",
+                g_calc,
+                "g",
+                stage_title=stage_title,
+                table_labels=rare_axis_labels,
+            )
 
     if opts.t_chart:
         t_phase2 = opts.t_chart_distribution_parameter_source == "historical"
@@ -2700,16 +2844,25 @@ def rare_event_charts(
             t_plot = build_control_chart_plot(
                 t_calc,
                 "t",
-                x_axis_title="Sample",
+                x_axis_title=rare_x_title,
                 phase2=t_phase2,
                 g_and_t_unit=interval_unit,
+                axis_labels=rare_axis_labels,
+                is_temporal_labels=rare_is_temp,
                 title="T chart",
                 width=580,
                 height=320,
             )
             report.plot("t_chart_plot", "T chart", t_plot, width=580, height=320)
             if not opts.report:
-                _emit_control_chart_table(report, "t_chart_table", t_calc, "t", stage_title=stage_title)
+                _emit_control_chart_table(
+                    report,
+                    "t_chart_table",
+                    t_calc,
+                    "t",
+                    stage_title=stage_title,
+                    table_labels=rare_axis_labels,
+                )
 
     return report
 

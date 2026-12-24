@@ -68,7 +68,8 @@ Form
 			title:								qsTr("Timestamp (optional)")
 			id:									timeStamp
 			singleVariable:						true
-			allowedColumns:						["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
 			info:								qsTr("Optional column used as x-axis labels.")
 		}
 	}

@@ -22,6 +22,7 @@ import jasp
 from ._common import (
     ControlChartRulesMixin,
     QcDataError,
+    append_unit_to_title,
     build_control_chart_plot,
     col_to_float_array,
     col_to_str_list,
@@ -37,11 +38,13 @@ from ._common import (
     distribution_parameters,
     get_rule_list_individual_charts,
     get_rule_list_subgroup_charts,
+    is_temporal_column,
     moving_range_sigma,
     qc_remove_trailing_empty_rows,
     qc_stage_index,
     remove_observations_without_stage_manual_subgroups,
     reshape_subgroup_long_to_wide,
+    resolve_measurement_unit,
     safe_float,
     sd_xbar,
     slug,
@@ -1565,9 +1568,12 @@ def _step_extract_and_reshape(
     """Extract, clean trailing empty rows, handle missing stages/subgroups, and reshape long->wide."""
     df = view.to_polars()
     notes: list[str] = []
+    meas_unit = resolve_measurement_unit(view, df, *meas_cols)
+    label_src = axis_label_col if wide_format else (subgroup_col if subgroup_size_type == "groupingVariable" else "")
+    is_temp_labels = is_temporal_column(view, df, label_src)
 
     if wide_format:
-        cols_arr = [col_to_float_array(df[c]) for c in meas_cols]
+        cols_arr = [col_to_float_array(df[c], duration_unit=meas_unit) for c in meas_cols]
         mat = np.column_stack(cols_arr) if cols_arr else np.empty((df.height, 0), dtype=np.float64)
         stages_list: list[str | None] | None = col_to_str_list(df[stage_col]) if stage_col else None
         labels_list: list[str | None] | None = col_to_str_list(df[axis_label_col]) if axis_label_col else None
@@ -1600,10 +1606,12 @@ def _step_extract_and_reshape(
             "stages": stages_list,
             "axis_labels": axis_out,
             "notes": notes,
+            "meas_unit": meas_unit,
+            "is_temporal_labels": is_temp_labels,
         }
 
     # Long format
-    vals = col_to_float_array(df[meas_cols[0]])
+    vals = col_to_float_array(df[meas_cols[0]], duration_unit=meas_unit)
     stages_list = col_to_str_list(df[stage_col]) if stage_col else None
     sub_list = col_to_str_list(df[subgroup_col]) if (subgroup_size_type == "groupingVariable" and subgroup_col) else None
 
@@ -1673,6 +1681,8 @@ def _step_extract_and_reshape(
         "stages": reshaped["stages"],
         "axis_labels": reshaped["axis_labels"],
         "notes": notes,
+        "meas_unit": meas_unit,
+        "is_temporal_labels": is_temp_labels,
     }
 
 
@@ -2175,6 +2185,7 @@ def _build_histogram_chart(
     null_dist: str,
     fit_params: dict[str, float] | None,
     title: str = "",
+    meas_unit: str | None = None,
 ) -> alt.Chart | alt.LayerChart:
     """Build theme-free Vega-Lite v6 pre-binned histogram with optional fitted density overlay."""
     fin = stage_vals[np.isfinite(stage_vals)]
@@ -2214,7 +2225,7 @@ def _build_histogram_chart(
         }
     )
 
-    x_title = "Measurement"
+    x_title = append_unit_to_title("Measurement", meas_unit)
     y_title = "Counts"
     bars = (
         alt.Chart(df_bins)
@@ -2259,6 +2270,7 @@ def _build_probability_plot_chart(
     distribution: str,
     grid_lines: bool,
     title: str = "",
+    meas_unit: str | None = None,
 ) -> alt.Chart | alt.LayerChart:
     """Build theme-free Vega-Lite v6 probability plot with fit line and 95% confidence bands."""
     x_plot = prob_res["x_plot"]
@@ -2309,7 +2321,7 @@ def _build_probability_plot_chart(
         x_domain = ax["limits"]
         x_axis = alt.Axis(grid=bool(grid_lines))
 
-    x_title = "Measurement"
+    x_title = append_unit_to_title("Measurement", meas_unit)
     y_title = "Percent"
     x_enc_line = alt.X("x:Q", title=x_title, scale=alt.Scale(domain=x_domain), axis=x_axis)
     y_enc_line = alt.Y("y:Q", title=y_title, scale=alt.Scale(domain=y_domain), axis=y_axis)
@@ -2354,7 +2366,7 @@ def _build_probability_plot_chart(
             x=x_enc_line,
             y=y_enc_line,
             tooltip=[
-                alt.Tooltip("measurement:Q", title="Measurement", format=".4g"),
+                alt.Tooltip("measurement:Q", title=x_title, format=".4g"),
                 alt.Tooltip("percent:Q", title="Percent", format=".2f"),
             ],
         )
@@ -2380,6 +2392,7 @@ def _build_capability_plot_chart(
     sdw: float | None,
     non_normal_params: dict[str, float] | None,
     title: str = "",
+    meas_unit: str | None = None,
 ) -> alt.Chart | alt.LayerChart:
     """Build theme-free Vega-Lite v6 Process Capability Plot (histogram + curves + LSL/Target/USL)."""
     fin = stage_vals[np.isfinite(stage_vals)]
@@ -2478,7 +2491,7 @@ def _build_capability_plot_chart(
                         curve_rows.append({"x": float(xv), "density": float(yv), "curve": lbl_nn})
 
     y_domain = [0.0, y_max * 1.18 if y_max > 0.0 else 1.0]
-    x_title = "Measurement"
+    x_title = append_unit_to_title("Measurement", meas_unit)
     y_title = "Density"
 
     x_axis_kw: dict[str, Any] = {}
@@ -2713,6 +2726,8 @@ def _build_control_chart_nodes(
     plot_notes: list[str],
     id_prefix: str = "cc",
     include_tables: bool = True,
+    meas_unit: str | None = None,
+    is_temporal_labels: bool = False,
 ) -> tuple[str, list[jasp.ResultNode]]:
     """Compute control charts (X-bar & R/s/mR or X-mR) and return (section_title, nodes)."""
     cc_type = opts.control_chart_type
@@ -2824,7 +2839,14 @@ def _build_control_chart_nodes(
     # Emit available chart(s)
     if res_u["ok"]:
         p_u = build_control_chart_plot(
-            res_u["calc"], upper_type, x_axis_title=x_lbl, specification_limits=spec_arg, title=upper_title
+            res_u["calc"],
+            upper_type,
+            x_axis_title=x_lbl,
+            specification_limits=spec_arg,
+            axis_labels=tbl_labels,
+            is_temporal_labels=is_temporal_labels and tbl_labels is not None,
+            y_unit=meas_unit,
+            title=upper_title,
         )
         nodes.append(report.plot(slug(f"{id_prefix}_upper"), upper_title, p_u, width=580, height=300))
         # Remove from top-level report._nodes so it lives cleanly inside its section
@@ -2835,7 +2857,13 @@ def _build_control_chart_nodes(
 
     if res_l["ok"]:
         p_l = build_control_chart_plot(
-            res_l["calc"], lower_type, x_axis_title=x_lbl, title=lower_title
+            res_l["calc"],
+            lower_type,
+            x_axis_title=x_lbl,
+            axis_labels=tbl_labels,
+            is_temporal_labels=is_temporal_labels and tbl_labels is not None,
+            y_unit=meas_unit,
+            title=lower_title,
         )
         nodes.append(report.plot(slug(f"{id_prefix}_lower"), lower_title, p_l, width=580, height=300))
         report._nodes.pop()
@@ -2892,6 +2920,7 @@ def _build_histogram_nodes(
     stages: list[str | None] | None,
     opts: ProcessCapabilityStudiesOptions,
     id_prefix: str = "hist",
+    meas_unit: str | None = None,
 ) -> list[jasp.ResultNode]:
     """Build Histogram plot node(s) for all stages."""
     slices = _stage_slices(mat, stages)
@@ -2953,6 +2982,7 @@ def _build_histogram_nodes(
             opts.null_distribution,
             fit_params,
             title=st_lbl if n_stages > 1 else "",
+            meas_unit=meas_unit,
         )
         nodes.append(_make_plot_node(report, f"{id_prefix}_s{st_i}", plot_title, chart, width=540, height=340))
     return nodes
@@ -2965,6 +2995,7 @@ def _build_probability_nodes(
     opts: ProcessCapabilityStudiesOptions,
     id_prefix: str = "prob",
     include_table: bool = True,
+    meas_unit: str | None = None,
 ) -> list[jasp.ResultNode]:
     """Build Probability table and plot node(s) for Normal and all 8 Non-Normal distributions."""
     dist = opts.null_distribution
@@ -3110,7 +3141,7 @@ def _build_probability_nodes(
     for st_i, st_lbl, r in stage_results:
         ptitle = f"Probability plot against {dist_title} distribution" + (f" ({st_lbl})" if n_stages > 1 else "")
         chart = _build_probability_plot_chart(
-            r, dist, opts.probability_plot_grid_lines, title=st_lbl if n_stages > 1 else ""
+            r, dist, opts.probability_plot_grid_lines, title=st_lbl if n_stages > 1 else "", meas_unit=meas_unit
         )
         nodes.append(_make_plot_node(report, f"{id_prefix}_plot_s{st_i}", ptitle, chart, width=520, height=400))
 
@@ -3303,6 +3334,7 @@ def _build_normal_capability_nodes(
     include_plot: bool,
     include_tables: bool,
     id_prefix: str = "cap_norm",
+    meas_unit: str | None = None,
 ) -> list[jasp.ResultNode]:
     """Build Normal Process Capability Summary, Plot, Within, Overall, and Non-conformance nodes."""
     slices = _stage_slices(mat, stages)
@@ -3450,6 +3482,7 @@ def _build_normal_capability_nodes(
                     sdw=m["sdw"],
                     non_normal_params=None,
                     title=st_lbl if n_stages > 1 else "",
+                    meas_unit=meas_unit,
                 )
                 nodes.append(_make_plot_node(report, f"{id_prefix}_plot_s{st_i}", ptitle, chart, width=580, height=360))
 
@@ -3782,6 +3815,7 @@ def _build_non_normal_capability_nodes(
     include_plot: bool,
     include_tables: bool,
     id_prefix: str = "cap_nn",
+    meas_unit: str | None = None,
 ) -> list[jasp.ResultNode]:
     """Build Non-Normal Process Capability Plot, Summary, Performance, and Non-conformance nodes."""
     dist = opts.non_normal_distribution
@@ -3857,6 +3891,7 @@ def _build_non_normal_capability_nodes(
                     sdw=None,
                     non_normal_params=fit_res["params"],
                     title=st_lbl if n_stages > 1 else "",
+                    meas_unit=meas_unit,
                 )
                 nodes.append(_make_plot_node(report, f"{id_prefix}_plot_s{st_i}", ptitle, chart, width=580, height=360))
 
@@ -4136,6 +4171,8 @@ def _build_report_mode(
     target: float,
     usl: float,
     plot_notes: list[str],
+    meas_unit: str | None = None,
+    is_temporal_labels: bool = False,
 ) -> None:
     """Build structured NEO Process Capability Report when `opts.report` is True."""
     report_title = (
@@ -4185,6 +4222,8 @@ def _build_report_mode(
             plot_notes=plot_notes,
             id_prefix="rpt_cc",
             include_tables=False,
+            meas_unit=meas_unit,
+            is_temporal_labels=is_temporal_labels,
         )
         children.append(jasp.SectionNode(id="rpt_stability", title=cc_title, children=cc_nodes))
 
@@ -4211,6 +4250,7 @@ def _build_report_mode(
                 include_plot=opts.report_process_capability_plot,
                 include_tables=opts.report_process_capability_tables,
                 id_prefix="rpt_cap_norm",
+                meas_unit=meas_unit,
             )
             children.append(jasp.SectionNode(id="rpt_capability", title="Process capability", children=cap_nodes))
         else:
@@ -4225,6 +4265,7 @@ def _build_report_mode(
                 include_plot=opts.report_process_capability_plot,
                 include_tables=opts.report_process_capability_tables,
                 id_prefix="rpt_cap_nn",
+                meas_unit=meas_unit,
             )
             children.append(
                 jasp.SectionNode(
@@ -4236,7 +4277,7 @@ def _build_report_mode(
 
     if opts.report_probability_plot:
         prob_nodes = _build_probability_nodes(
-            report, mat, stages, opts, id_prefix="rpt_prob", include_table=False
+            report, mat, stages, opts, id_prefix="rpt_prob", include_table=False, meas_unit=meas_unit
         )
         children.append(jasp.SectionNode(id="rpt_probability", title="Probability plot", children=prob_nodes))
 
@@ -4323,6 +4364,8 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
     axis_labels: list[str] | None = extracted["axis_labels"]
     x_axis_title: str = x_axis_title_hint
     plot_notes: list[str] = list(extracted["notes"])
+    meas_unit: str | None = extracted.get("meas_unit")
+    is_temporal_labels: bool = bool(extracted.get("is_temporal_labels", False))
 
     if mat.size == 0:
         report.callout(
@@ -4399,6 +4442,8 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
     if mat.shape[1] > 5 and opts.control_chart_type == "xBarR":
         plot_notes.append("Subgroup size is >5, results may be biased. An s-chart is recommended.")
 
+    plot_meas_unit: str | None = meas_unit if opts.data_transformation == "none" else None
+
     # Report Mode
     if opts.report:
         _build_report_mode(
@@ -4413,6 +4458,8 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
             target=target,
             usl=usl,
             plot_notes=plot_notes,
+            meas_unit=plot_meas_unit,
+            is_temporal_labels=is_temporal_labels,
         )
         return report
 
@@ -4432,17 +4479,21 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
             plot_notes=plot_notes,
             id_prefix="control_chart",
             include_tables=True,
+            meas_unit=plot_meas_unit,
+            is_temporal_labels=is_temporal_labels,
         )
         report.section("control_chart_section", cc_title, cc_nodes)
 
     # Standard Mode: 2. Histogram
     if opts.histogram:
-        hist_nodes = _build_histogram_nodes(report, mat, stages, opts, id_prefix="histogram")
+        hist_nodes = _build_histogram_nodes(report, mat, stages, opts, id_prefix="histogram", meas_unit=plot_meas_unit)
         report.section("histogram_section", "Histogram", hist_nodes)
 
     # Standard Mode: 3. Probability Table & Plot
     if opts.probability_plot:
-        prob_nodes = _build_probability_nodes(report, mat, stages, opts, id_prefix="probability", include_table=True)
+        prob_nodes = _build_probability_nodes(
+            report, mat, stages, opts, id_prefix="probability", include_table=True, meas_unit=plot_meas_unit
+        )
         report.section("probability_section", "Probability table and plot", prob_nodes)
 
     # Standard Mode: 4. Capability Analysis
@@ -4467,6 +4518,7 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
             include_plot=opts.process_capability_plot,
             include_tables=opts.process_capability_table,
             id_prefix="normal_capability",
+            meas_unit=plot_meas_unit,
         )
         report.section(
             "capability_analysis",
@@ -4485,6 +4537,7 @@ def process_capability_studies(data: jasp.Dataset, opts: ProcessCapabilityStudie
             include_plot=opts.process_capability_plot,
             include_tables=opts.process_capability_table,
             id_prefix="non_normal_capability",
+            meas_unit=plot_meas_unit,
         )
         report.section(
             "capability_analysis",

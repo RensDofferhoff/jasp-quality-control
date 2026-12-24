@@ -38,7 +38,8 @@ Form
 			name:								"variable"
 			title:								qsTr("Variable")
 			id:									variable
-			allowedColumns:						dataType.value == "dataTypeInterval" & dataTypeIntervalType.value != "time" ? ["scale"] : ["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					dataType.value == "dataTypeDates" ? ["date", "datetime", "time", "text", "categorical"] : (dataTypeIntervalType.value == "time" ? ["duration", "time", "text", "categorical"] : ["duration", "number", "integer"])
 			singleVariable:						true
 			info:								qsTr("Either the timepoint at which each event took place or the interval between events.")
 		}
@@ -49,7 +50,8 @@ Form
 			title:								qsTr("Stage")
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.")
 			id:									stages
-			allowedColumns:						["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
 			singleVariable:						true
 		}
 	}

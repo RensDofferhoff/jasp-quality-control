@@ -6,7 +6,9 @@ theme-free Altair / Vega-Lite v6 charts.
 
 from __future__ import annotations
 
+import datetime
 import functools
+import json
 import math
 from dataclasses import dataclass, field
 from typing import Any, Literal, Sequence
@@ -125,13 +127,163 @@ def slug(text: str) -> str:
     return jasp.slug_node_id(text)
 
 
-def col_to_float_array(series: pl.Series) -> np.ndarray:
-    """Convert a Polars Series (float/int/string/categorical/enum) to float64 numpy array (NaN for nulls)."""
-    if series.dtype in (pl.Float64, pl.Float32, pl.Int64, pl.Int32, pl.Int16, pl.Int8, pl.UInt64, pl.UInt32, pl.UInt16, pl.UInt8):
+_DURATION_UNIT_US: dict[str, float] = {
+    "ns": 1e-3,
+    "us": 1.0,
+    "ms": 1e3,
+    "s": 1e6,
+    "min": 60.0 * 1e6,
+    "h": 3600.0 * 1e6,
+    "d": 86400.0 * 1e6,
+}
+
+_TIME_UNIT_TO_US: dict[str, float] = {
+    "ns": 1e-3,
+    "us": 1.0,
+    "ms": 1e3,
+}
+
+
+def resolve_measurement_unit(
+    data: jasp.Dataset | jasp.DatasetView | None,
+    df: pl.DataFrame | None,
+    *cols: str,
+) -> str | None:
+    """Resolve measurement unit for QC axes/conversions (`duration_unit`, `Duration` default `'s'`, or `unit_label`).
+
+    Returns `None` for plain numeric columns so existing behavior is 100% preserved.
+    """
+    valid_cols = [c for c in cols if c]
+    if not valid_cols:
+        return None
+    metas: list[tuple[str, jasp.ColumnMeta | None]] = []
+    for c in valid_cols:
+        m: jasp.ColumnMeta | None = None
+        if data is not None and c in data.columns:
+            try:
+                m = data.column_meta(c)
+            except Exception:
+                m = None
+        metas.append((c, m))
+    for _, m in metas:
+        if m is not None:
+            raw_du = (m.duration_unit or "").strip().lower()
+            if raw_du in _DURATION_UNIT_US:
+                return raw_du
+    for c, m in metas:
+        ser = df[c] if (df is not None and c in df.columns) else None
+        if (m is not None and m.data_type == "duration") or (ser is not None and isinstance(ser.dtype, pl.Duration)):
+            return "s"
+    for _, m in metas:
+        if m is not None and m.unit_label and m.unit_label.strip():
+            return m.unit_label.strip()
+    return None
+
+
+def append_unit_to_title(title: str, unit: str | None) -> str:
+    """Append `(<unit>)` to a QC axis title when `unit` is set."""
+    if not unit or not title:
+        return title
+    if f"({unit})" in title:
+        return title
+    return f"{title} ({unit})"
+
+
+def is_temporal_column(
+    data: jasp.Dataset | jasp.DatasetView | None,
+    df: pl.DataFrame | None,
+    col: str,
+) -> bool:
+    """Return True if `col` is a native `Date` / `Datetime` / `Time` column."""
+    if not col:
+        return False
+    if df is not None and col in df.columns:
+        dt = df[col].dtype
+        if dt == pl.Date or dt == pl.Time or isinstance(dt, (pl.Date, pl.Datetime, pl.Time)):
+            return True
+    if data is not None and col in data.columns:
+        try:
+            meta = data.column_meta(col)
+            if meta.data_type in ("date", "datetime", "time"):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _temporal_index_axis(
+    axis_labels: Sequence[str] | None,
+    max_x: int,
+    *,
+    is_temporal: bool,
+) -> alt.Axis | None:
+    """Return a clean, thinned Vega-Lite v6 axis mapping 1..N subgroup indices to formatted date/time labels."""
+    if not is_temporal or not axis_labels:
+        return None
+    n = min(int(max_x), len(axis_labels))
+    if n <= 0:
+        return None
+    max_ticks = 6
+    if n <= max_ticks:
+        positions = list(range(1, n + 1))
+    else:
+        step = max(1, (n - 1) // (max_ticks - 1))
+        positions = list(range(1, n + 1, step))
+        if positions[-1] != n:
+            if (n - positions[-1]) < max(1, step // 2) and len(positions) > 1:
+                positions[-1] = n
+            else:
+                positions.append(n)
+    parts: list[str] = []
+    for pos in positions:
+        lbl = str(axis_labels[pos - 1])
+        parts.append(f"datum.value == {pos} ? {json.dumps(lbl, ensure_ascii=False)}")
+    label_expr = " : ".join(parts) + " : ''"
+    return alt.Axis(values=positions, labelExpr=label_expr, labelAngle=-25)
+
+
+def col_to_float_array(
+    series: pl.Series,
+    *,
+    meta: jasp.ColumnMeta | None = None,
+    duration_unit: str | None = None,
+) -> np.ndarray:
+    """Convert a Polars Series (`Float`, `Int`, `Decimal`, `Duration`, `Time`, `Boolean`, string) to float64."""
+    dtype = series.dtype
+    if isinstance(dtype, pl.Duration):
+        unit = (duration_unit or "").strip().lower()
+        if unit not in _DURATION_UNIT_US:
+            raw_du = (meta.duration_unit or "").strip().lower() if meta is not None else ""
+            unit = raw_du if raw_du in _DURATION_UNIT_US else "s"
+        tu = getattr(dtype, "time_unit", "us") or "us"
+        to_us = _TIME_UNIT_TO_US.get(tu, 1.0)
+        div_us = _DURATION_UNIT_US.get(unit, 1e6)
+        arr = series.cast(pl.Int64).cast(pl.Float64).to_numpy(writable=False)
+        return np.array(arr, dtype=np.float64, copy=True) * (to_us / div_us)
+    if dtype == pl.Time or isinstance(dtype, pl.Time):
+        arr = series.cast(pl.Int64).cast(pl.Float64).to_numpy(writable=False)
+        return np.array(arr, dtype=np.float64, copy=True) / 1e9
+    if (
+        dtype
+        in (
+            pl.Float64,
+            pl.Float32,
+            pl.Int64,
+            pl.Int32,
+            pl.Int16,
+            pl.Int8,
+            pl.UInt64,
+            pl.UInt32,
+            pl.UInt16,
+            pl.UInt8,
+            pl.Boolean,
+        )
+        or isinstance(dtype, pl.Decimal)
+    ):
         arr = series.cast(pl.Float64).to_numpy(writable=False)
         return np.array(arr, dtype=np.float64, copy=True)
     # Enum / Categorical / String: try numeric parsing
-    raw = series.cast(pl.Utf8).to_list()
+    raw = col_to_str_list(series)
     out = np.full(len(raw), np.nan, dtype=np.float64)
     for i, v in enumerate(raw):
         if v is None:
@@ -147,7 +299,22 @@ def col_to_float_array(series: pl.Series) -> np.ndarray:
 
 
 def col_to_str_list(series: pl.Series) -> list[str | None]:
-    """Convert a Polars Series to a list of strings (None for missing/empty)."""
+    """Convert a Polars Series to a list of strings (clean ISO formatting for Date/Datetime/Time/Duration)."""
+    dtype = series.dtype
+    if dtype == pl.Date or isinstance(dtype, pl.Date):
+        return [None if v is None else v.isoformat() for v in series.to_list()]
+    if isinstance(dtype, pl.Datetime):
+        raw_dts = series.to_list()
+        has_sec = any(isinstance(v, datetime.datetime) and v.second != 0 for v in raw_dts)
+        fmt = "%Y-%m-%d %H:%M:%S" if has_sec else "%Y-%m-%d %H:%M"
+        return [None if v is None else v.strftime(fmt) for v in raw_dts]
+    if dtype == pl.Time or isinstance(dtype, pl.Time):
+        raw_ts = series.to_list()
+        has_sec = any(isinstance(v, datetime.time) and v.second != 0 for v in raw_ts)
+        fmt = "%H:%M:%S" if has_sec else "%H:%M"
+        return [None if v is None else v.strftime(fmt) for v in raw_ts]
+    if isinstance(dtype, pl.Duration):
+        return [None if v is None else str(v) for v in series.to_list()]
     vals = series.cast(pl.Utf8).to_list()
     out: list[str | None] = []
     for v in vals:
@@ -1988,6 +2155,9 @@ def build_control_chart_plot(
     warning_limits: bool = False,
     specification_limits: tuple[float | None, float | None, float | None] | None = None,
     g_and_t_unit: str = "days",
+    axis_labels: Sequence[str] | None = None,
+    is_temporal_labels: bool = False,
+    y_unit: str | None = None,
     title: str = "",
     width: int = 560,
     height: int = 320,
@@ -2008,6 +2178,8 @@ def build_control_chart_plot(
                 "cusum": "Cumulative sum",
                 "ewma": "Exponentially weighted moving average",
             }.get(plot_type, "Statistic")
+    if y_unit and plot_type not in ("g", "t"):
+        y_axis_title = append_unit_to_title(y_axis_title, y_unit)
 
     pts_valid = [r for r in calc["pointData"] if r["plotStatistic"] is not None]
     cl_rows = calc["clData"]
@@ -2034,7 +2206,13 @@ def build_control_chart_plot(
     else:
         y_domain = [0.0, 1.0]
 
-    x_enc = alt.X("subgroup:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain))
+    x_axis_obj = _temporal_index_axis(axis_labels, max_x, is_temporal=is_temporal_labels)
+    x_axis_kw: dict[str, Any] = {"axis": x_axis_obj} if x_axis_obj is not None else {}
+
+    def _x_enc(field: str = "subgroup:Q") -> alt.X:
+        return alt.X(field, title=x_axis_title, scale=alt.Scale(domain=x_domain), **x_axis_kw)
+
+    x_enc = _x_enc("subgroup:Q")
     y_enc_cl = alt.Scale(domain=y_domain)
 
     # Control limit step lines (CL green, UCL/LCL red)
@@ -2099,7 +2277,7 @@ def build_control_chart_plot(
             layers.append(
                 alt.Chart(pl.DataFrame({"x": sep_xs}))
                 .mark_rule(strokeDash=[3, 3], strokeWidth=1.2, clip=True)
-                .encode(x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)))
+                .encode(x=_x_enc("x:Q"))
             )
         st_lbl_df = pl.DataFrame(
             [{"x": float(s["x"]), "y": y_domain[1] - (y_domain[1] - y_domain[0]) * 0.04, "label": str(s["label"])} for s in calc["stageLabels"]]
@@ -2108,7 +2286,7 @@ def build_control_chart_plot(
             alt.Chart(st_lbl_df)
             .mark_text(fontWeight="bold", clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+                x=_x_enc("x:Q"),
                 y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl),
                 text="label:N",
             )
@@ -2116,7 +2294,17 @@ def build_control_chart_plot(
 
     # Data series line & points (violations highlighted red)
     if pts_valid:
-        df_pts = pl.DataFrame(pts_valid)
+        pts_enriched: list[dict[str, Any]] = []
+        has_custom_labels = axis_labels is not None and len(axis_labels) > 0
+        for r in pts_valid:
+            rr = dict(r)
+            sg_idx = int(r["subgroup"])
+            if has_custom_labels and axis_labels is not None and 1 <= sg_idx <= len(axis_labels):
+                rr["sampleLabel"] = str(axis_labels[sg_idx - 1])
+            else:
+                rr["sampleLabel"] = str(sg_idx)
+            pts_enriched.append(rr)
+        df_pts = pl.DataFrame(pts_enriched)
         if plot_type == "cusum":
             layers.append(
                 alt.Chart(df_pts)
@@ -2137,6 +2325,11 @@ def build_control_chart_plot(
                     detail=alt.Detail("stage:N"),
                 )
             )
+        tt_x = (
+            alt.Tooltip("sampleLabel:N", title=x_axis_title)
+            if has_custom_labels
+            else alt.Tooltip("subgroup:Q", title=x_axis_title)
+        )
         layers.append(
             alt.Chart(df_pts)
             .mark_point(filled=True, size=65, clip=True)
@@ -2149,7 +2342,7 @@ def build_control_chart_plot(
                     legend=None,
                 ),
                 tooltip=[
-                    alt.Tooltip("subgroup:Q", title=x_axis_title),
+                    tt_x,
                     alt.Tooltip("plotStatistic:Q", title=y_axis_title, format=".4g"),
                     alt.Tooltip("status:N", title="Status"),
                 ],
@@ -2163,7 +2356,7 @@ def build_control_chart_plot(
             alt.Chart(df_lbl)
             .mark_text(align="left", dx=3, fontSize=10, clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+                x=_x_enc("x:Q"),
                 y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl),
                 text="label:N",
             )
@@ -2173,7 +2366,7 @@ def build_control_chart_plot(
         layers.append(
             alt.Chart(pl.DataFrame({"x": [1], "y": [0]}))
             .mark_point(opacity=0)
-            .encode(x=alt.X("x:Q", title=x_axis_title), y=alt.Y("y:Q", title=y_axis_title))
+            .encode(x=_x_enc("x:Q"), y=alt.Y("y:Q", title=y_axis_title))
         )
 
     chart = alt.layer(*layers).properties(width=width, height=height)

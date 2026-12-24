@@ -78,6 +78,7 @@ Form
 			title:							qsTr("Measurement")
 			id:								measurementLongFormat
 			allowedColumns:					["scale"]
+			allowedDataTypes:				["duration", "number"]
 			singleVariable:					true
 			info:							qsTr("The observations/data collected from a process parameter.")
 		}
@@ -88,7 +89,8 @@ Form
 			title:						 	qsTr("Subgroup")
 			id:					 			subgroup
 			singleVariable:		 			true
-			allowedColumns:					["nominal"]
+			allowedColumns:					["scale", "ordinal", "nominal"]
+			allowedDataTypes:				["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
 			enabled: 						subgroupSizeType.value == "groupingVariable"
 			info:							qsTr("The subgroup each observation is assigned to, when all observations are in a single column.")
 		}
@@ -100,7 +102,8 @@ Form
 			title:								qsTr("Stages")
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.") + " " + qsTr("The first stage is the baseline for reported changes.") + " " + qsTr("Only the first specified stage of each subgroup is considered.")
 			singleVariable:						true
-			allowedColumns:						["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
 		}
 	}
 
@@ -120,6 +123,7 @@ Form
 			title:							qsTr("Measurements")
 			id:								measurementsWideFormat
 			allowedColumns:					["scale"]
+			allowedDataTypes:				["duration", "number"]
 			info:							qsTr("The measurement columns, with one subgroup per row.")
 		}
 
@@ -129,7 +133,8 @@ Form
 			name:								"axisLabels"
 			title:								qsTr("Timestamp (optional)")
 			singleVariable:						true
-			allowedColumns:						["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
 			info:								qsTr("Optional subgroup names for each row, used as x-axis labels.")
 		}
 
@@ -140,7 +145,8 @@ Form
 			title:								qsTr("Stages")
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.") + " " + qsTr("The first stage is the baseline for reported changes.") + " " + qsTr("Only one stage per subgroup is possible.")
 			singleVariable:						true
-			allowedColumns:						["nominal"]
+			allowedColumns:						["scale", "ordinal", "nominal"]
+			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
 		}
 	}
 
