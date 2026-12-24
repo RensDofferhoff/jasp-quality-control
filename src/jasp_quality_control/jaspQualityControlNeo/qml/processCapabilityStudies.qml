@@ -90,7 +90,7 @@ Form
 			id:					 			subgroup
 			singleVariable:		 			true
 			allowedColumns:					["scale", "ordinal", "nominal"]
-			allowedDataTypes:				["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
+			nativeTemporal:					true
 			enabled: 						subgroupSizeType.value == "groupingVariable"
 			info:							qsTr("The subgroup each observation is assigned to, when all observations are in a single column.")
 		}
@@ -103,7 +103,7 @@ Form
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.") + " " + qsTr("The first stage is the baseline for reported changes.") + " " + qsTr("Only the first specified stage of each subgroup is considered.")
 			singleVariable:						true
 			allowedColumns:						["scale", "ordinal", "nominal"]
-			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
+			nativeTemporal:						true
 		}
 	}
 
@@ -134,7 +134,7 @@ Form
 			title:								qsTr("Timestamp (optional)")
 			singleVariable:						true
 			allowedColumns:						["scale", "ordinal", "nominal"]
-			allowedDataTypes:					["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
+			nativeTemporal:						true
 			info:								qsTr("Optional subgroup names for each row, used as x-axis labels.")
 		}
 
@@ -146,7 +146,7 @@ Form
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.") + " " + qsTr("The first stage is the baseline for reported changes.") + " " + qsTr("Only one stage per subgroup is possible.")
 			singleVariable:						true
 			allowedColumns:						["scale", "ordinal", "nominal"]
-			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
+			nativeTemporal:						true
 		}
 	}
 

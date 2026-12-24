@@ -59,7 +59,7 @@ Form
 			title:								qsTr("Timestamp (optional)")
 			singleVariable:						true
 			allowedColumns:						["scale", "ordinal", "nominal"]
-			allowedDataTypes:					["date", "datetime", "time", "text", "categorical", "boolean", "integer", "number"]
+			nativeTemporal:						true
 			info:								qsTr("Optional labels for each observation, used as x-axis labels.")
 		}
 
@@ -70,7 +70,7 @@ Form
 			info:									qsTr("Column that assigns a stage to each subgroup. A new stage starts each time the stage value changes from one row to the next, so a recurring value (e.g., A, B, A) forms separate stages, plotted in row order and each with its own limits and estimates.") + " " + qsTr("Moving ranges do not span a stage change.")
 			singleVariable:						true
 			allowedColumns:						["scale", "ordinal", "nominal"]
-			allowedDataTypes:					["date", "datetime", "text", "categorical", "boolean", "integer"]
+			nativeTemporal:						true
 		}
 	}
 
