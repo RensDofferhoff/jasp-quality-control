@@ -20,26 +20,12 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-import pyarrow as pa
-import pyarrow.ipc as pa_ipc
+import polars as pl
 import pytest
 
 import jasp
 import jasp.testing as jt
 from jasp_quality_control import MODULE
-
-
-def _d11(name: str) -> str:
-    return f"jasp_enc_hex_{name.encode('utf-8').hex()}_end"
-
-
-def _write_arrow(path: Path, fields: list[pa.Field], columns: list[pa.Array]) -> jasp.Dataset:
-    schema = pa.schema(fields)
-    table = pa.table(columns, schema=schema)
-    with pa.OSFile(str(path), "wb") as sink:
-        with pa_ipc.new_file(sink, schema) as writer:
-            writer.write_table(table)
-    return jasp.Dataset(path)
 
 
 def _walk_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -117,10 +103,6 @@ def _compile_vl6_node(specs: list[dict[str, Any]]) -> None:
 
 def test_control_charts_date_subgroups_and_duration_ms_cycle_times(tmp_path: Path) -> None:
     """Date32 subgroup timestamps + Duration(ms) cycle times work cleanly across Control Charts."""
-    date_tok = _d11("Shift Date")
-    cycle_tok = _d11("Cycle Time")
-    stage_tok = _d11("Line Phase")
-
     # 10 subgroups x 4 observations = 40 rows (long format)
     dates: list[datetime.date] = []
     cycles: list[datetime.timedelta] = []
@@ -135,27 +117,24 @@ def test_control_charts_date_subgroups_and_duration_ms_cycle_times(tmp_path: Pat
             cycles.append(datetime.timedelta(milliseconds=ms))
             stages.append(st)
 
-    ds = _write_arrow(
-        tmp_path / "qc_dur_date.arrow",
-        [
-            pa.field(date_tok, pa.date32(), metadata={b"jasp:measure": b"scale", b"jasp:display_name": b"Shift Date"}),
-            pa.field(
-                cycle_tok,
-                pa.duration("us"),
-                metadata={
-                    b"jasp:measure": b"scale",
-                    b"jasp:display_name": b"Cycle Time",
-                    b"jasp:duration_unit": b"ms",
-                },
-            ),
-            pa.field(stage_tok, pa.utf8(), metadata={b"jasp:measure": b"nominal", b"jasp:display_name": b"Line Phase"}),
-        ],
-        [
-            pa.array(dates, type=pa.date32()),
-            pa.array(cycles, type=pa.duration("us")),
-            pa.array(stages, type=pa.utf8()),
-        ],
+    df = pl.DataFrame(
+        {
+            "Shift Date": pl.Series("Shift Date", dates, dtype=pl.Date),
+            "Cycle Time": pl.Series("Cycle Time", cycles, dtype=pl.Duration("us")),
+            "Line Phase": pl.Series("Line Phase", stages, dtype=pl.String),
+        }
     )
+    ds, d2t = jt.make_encoded_dataset(
+        df,
+        tmp_path / "qc_dur_date_v3",
+        dataset_id="qc-dur",
+        column_types={"Shift Date": "scale", "Cycle Time": "scale", "Line Phase": "nominal"},
+        column_data_types={"Line Phase": "utf8"},
+        column_formats={"Cycle Time": {"duration_unit": "ms"}},
+    )
+    date_tok = d2t["Shift Date"]
+    cycle_tok = d2t["Cycle Time"]
+    stage_tok = d2t["Line Phase"]
 
     # 1. Subgroups X-bar & s with Date grouping variable + Duration(ms) measurement
     res_sub = jt.run(
@@ -223,30 +202,29 @@ def test_control_charts_date_subgroups_and_duration_ms_cycle_times(tmp_path: Pat
     assert "2026-01-01" in json.dumps(tw_specs[0])
 
     # 4. Rare Event Charts with native Timestamp (`Datetime`) AND native `Duration` intervals!
-    ts_tok = _d11("Incident Timestamp")
     ts_vals = [
         datetime.datetime(2026, 2, 1, 8, 0) + datetime.timedelta(hours=k * 14 + (k % 3) * 3)
         for k in range(15)
     ]
-    ds_rare = _write_arrow(
-        tmp_path / "qc_rare_ts.arrow",
-        [
-            pa.field(
-                ts_tok,
-                pa.timestamp("us"),
-                metadata={b"jasp:measure": b"scale", b"jasp:display_name": b"Incident Timestamp"},
-            ),
-            pa.field(
+    df_rare = pl.DataFrame(
+        {
+            "Incident Timestamp": pl.Series("Incident Timestamp", ts_vals, dtype=pl.Datetime("us")),
+            "gap": pl.Series(
                 "gap",
-                pa.duration("us"),
-                metadata={b"jasp:measure": b"scale", b"jasp:duration_unit": b"h"},
+                [datetime.timedelta(hours=6 + (k % 5) * 4) for k in range(15)],
+                dtype=pl.Duration("us"),
             ),
-        ],
-        [
-            pa.array(ts_vals, type=pa.timestamp("us")),
-            pa.array([datetime.timedelta(hours=6 + (k % 5) * 4) for k in range(15)], type=pa.duration("us")),
-        ],
+        }
     )
+    ds_rare, d2t_rare = jt.make_encoded_dataset(
+        df_rare,
+        tmp_path / "qc_rare_ts_v3",
+        dataset_id="qc-rare",
+        column_types={"Incident Timestamp": "scale", "gap": "scale"},
+        column_formats={"gap": {"duration_unit": "h"}},
+    )
+    ts_tok = d2t_rare["Incident Timestamp"]
+    gap_tok = d2t_rare["gap"]
     res_rare_dt = jt.run(
         MODULE.analyses["rareEventCharts"],
         ds_rare,
@@ -269,7 +247,7 @@ def test_control_charts_date_subgroups_and_duration_ms_cycle_times(tmp_path: Pat
         MODULE.analyses["rareEventCharts"],
         ds_rare,
         {
-            "variable": "gap",
+            "variable": gap_tok,
             "dataType": "dataTypeInterval",
             "dataTypeIntervalType": "hours",
             "gChart": True,
@@ -288,9 +266,6 @@ def test_control_charts_date_subgroups_and_duration_ms_cycle_times(tmp_path: Pat
 
 def test_capability_study_unit_label_mm_and_date_timestamps(tmp_path: Path) -> None:
     """Process Capability Study appends `unit_label='mm'` to Measurement & Control Chart axes."""
-    diam_tok = _d11("Shaft Diameter")
-    date_tok = _d11("Batch Date")
-
     vals_mm: list[float] = []
     dates: list[datetime.date] = []
     base = datetime.date(2026, 3, 1)
@@ -299,26 +274,21 @@ def test_capability_study_unit_label_mm_and_date_timestamps(tmp_path: Path) -> N
             dates.append(base + datetime.timedelta(days=g))
             vals_mm.append(10.0 + ((g * 7 + j * 3) % 11 - 5) * 0.015)
 
-    ds_mm = _write_arrow(
-        tmp_path / "cap_mm.arrow",
-        [
-            pa.field(
-                diam_tok,
-                pa.float64(),
-                metadata={
-                    b"jasp:measure": b"scale",
-                    b"jasp:display_name": b"Shaft Diameter",
-                    b"jasp:semantic": b"unit",
-                    b"jasp:unit_label": b"mm",
-                },
-            ),
-            pa.field(date_tok, pa.date32(), metadata={b"jasp:measure": b"scale", b"jasp:display_name": b"Batch Date"}),
-        ],
-        [
-            pa.array(vals_mm, type=pa.float64()),
-            pa.array(dates, type=pa.date32()),
-        ],
+    df_mm = pl.DataFrame(
+        {
+            "Shaft Diameter": pl.Series("Shaft Diameter", vals_mm, dtype=pl.Float64),
+            "Batch Date": pl.Series("Batch Date", dates, dtype=pl.Date),
+        }
     )
+    ds_mm, d2t_mm = jt.make_encoded_dataset(
+        df_mm,
+        tmp_path / "cap_mm_v3",
+        dataset_id="cap-mm",
+        column_types={"Shaft Diameter": "scale", "Batch Date": "scale"},
+        column_formats={"Shaft Diameter": {"semantic": "unit", "unit_label": "mm"}},
+    )
+    diam_tok = d2t_mm["Shaft Diameter"]
+    date_tok = d2t_mm["Batch Date"]
 
     res_mm = jt.run(
         MODULE.analyses["processCapabilityStudies"],
@@ -355,10 +325,10 @@ def test_capability_study_unit_label_mm_and_date_timestamps(tmp_path: Path) -> N
     assert "2026-03-01" in all_mm_json
 
     # Plain numeric dataset keeps unchanged "Measurement" & "Sample average" titles
-    ds_plain = _write_arrow(
-        tmp_path / "cap_plain.arrow",
-        [pa.field("x", pa.float64(), metadata={b"jasp:measure": b"scale"})],
-        [pa.array(vals_mm, type=pa.float64())],
+    ds_plain = jasp.Dataset.from_polars(
+        pl.DataFrame({"x": pl.Series("x", vals_mm, dtype=pl.Float64)}),
+        tmp_path / "cap_plain.json",
+        column_types={"x": "scale"},
     )
     res_plain = jt.run(
         MODULE.analyses["processCapabilityStudies"],

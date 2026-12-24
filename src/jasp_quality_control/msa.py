@@ -3544,7 +3544,7 @@ def _compute_attribute_agreement(
 
 def _column_is_ordinal(
     series: pl.Series,
-    arrow_field: Any | None,
+    col_meta: jasp.ColumnMeta | None,
     explicit_type: str | None,
 ) -> tuple[bool, list[str] | None]:
     """Determine if a column is ordinal and return `(is_ordinal, level_order)`."""
@@ -3555,9 +3555,8 @@ def _column_is_ordinal(
         lvls = jasp.factor_levels(series, observed_only=False)
         return True, lvls
 
-    if arrow_field is not None and arrow_field.metadata and b"jasp:type" in arrow_field.metadata:
-        jtype = arrow_field.metadata[b"jasp:type"].decode("utf-8", errors="replace")
-        if jtype == "ordinal":
+    if col_meta is not None:
+        if col_meta.measure == "ordinal":
             return True, jasp.factor_levels(series, observed_only=False)
         return False, None
 
@@ -3593,7 +3592,6 @@ def msa_attribute(data: jasp.Dataset, opts: MsaAttributeOptions) -> jasp.Report:
     selected = list(meas_cols) + [part_col, op_col] + ([std_col] if std_col else [])
     view = data.select(selected)
     df = view.to_polars()
-    pa_schema = view.to_pyarrow().schema
 
     std_label = decode_col(data, std_col) if std_col else ""
 
@@ -3700,15 +3698,15 @@ def msa_attribute(data: jasp.Dataset, opts: MsaAttributeOptions) -> jasp.Report:
     rating_ord_levels: list[list[str] | None] = []
     for idx_m, mc in enumerate(meas_cols):
         exp_t = meas_types_opt[idx_m] if idx_m < len(meas_types_opt) else None
-        af = pa_schema.field(mc) if mc in pa_schema.names else None
-        is_ord, lvls = _column_is_ordinal(df[mc], af, exp_t)
+        meta = view.column_meta(mc)
+        is_ord, lvls = _column_is_ordinal(df[mc], meta, exp_t)
         rating_ord_levels.append(lvls if is_ord else None)
 
     std_ord_levels: list[str] | None = None
     if std_col:
         exp_st = std_types_opt[0] if std_types_opt else None
-        af_s = pa_schema.field(std_col) if std_col in pa_schema.names else None
-        is_ord_s, lvls_s = _column_is_ordinal(df[std_col], af_s, exp_st)
+        meta_s = view.column_meta(std_col)
+        is_ord_s, lvls_s = _column_is_ordinal(df[std_col], meta_s, exp_st)
         std_ord_levels = lvls_s if is_ord_s else None
 
     ratings_text = not ratings_all_numeric
