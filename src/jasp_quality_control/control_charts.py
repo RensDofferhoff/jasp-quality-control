@@ -2908,10 +2908,29 @@ class MultivariateControlChartsOptions(BaseModel):
         return coerce_float(v, 0.95)
 
 
+def _cov_to_corr(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Factor covariance matrix as `diag(s) @ R @ diag(s)` for scale-invariant conditioning & solves."""
+    diag = np.diag(cov)
+    if not np.all(np.isfinite(diag)) or np.any(diag <= 0.0):
+        return None
+    sds = np.sqrt(diag)
+    if not np.all(np.isfinite(sds)) or np.any(sds <= 0.0):
+        return None
+    corr = cov / np.outer(sds, sds)
+    if not np.all(np.isfinite(corr)):
+        return None
+    np.fill_diagonal(corr, 1.0)
+    return sds, corr
+
+
 def _is_cov_singular(cov: np.ndarray) -> bool:
-    """Mirror R's `rcond(covMatrix) < .Machine$double.eps`."""
+    """Scale-invariant singularity check on the correlation matrix (`rcond(R) < eps`)."""
+    factored = _cov_to_corr(cov)
+    if factored is None:
+        return True
+    _, corr = factored
     try:
-        cond1 = float(np.linalg.cond(cov, p=1))
+        cond1 = float(np.linalg.cond(corr, p=1))
         if not math.isfinite(cond1) or cond1 <= 0.0:
             return True
         return (1.0 / cond1) < np.finfo(np.float64).eps
@@ -2921,6 +2940,12 @@ def _is_cov_singular(cov: np.ndarray) -> bool:
 
 def _mahalanobis_sq(x_mat: np.ndarray, center: np.ndarray, cov: np.ndarray) -> np.ndarray:
     diff = x_mat - center[None, :]
+    factored = _cov_to_corr(cov)
+    if factored is not None:
+        sds, corr = factored
+        z = diff / sds[None, :]
+        solved = np.linalg.solve(corr, z.T)
+        return np.einsum("ij,ji->i", z, solved)
     solved = np.linalg.solve(cov, diff.T)
     return np.einsum("ij,ji->i", diff, solved)
 

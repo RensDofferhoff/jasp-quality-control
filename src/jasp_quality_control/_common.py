@@ -1449,15 +1449,21 @@ def distribution_parameters(
 
             res = optimize.minimize_scalar(nll_sh, bounds=(-5.0, 5.0), method="bounded")
             return {"beta": math.exp(float(res.x)), "theta": fix["scale"]}
-        # Free Weibull MLE: profile over shape k -> scale(k) = (mean(x^k))^(1/k)
+        # Free Weibull MLE: profile over shape k in log-space (overflow-free for any dynamic range)
         lx = np.log(xs)
+        mean_lx = float(np.mean(lx))
+
         def score_eq(log_k: float) -> float:
             k = math.exp(log_k)
-            xk = xs ** k
-            denom = float(np.sum(xk))
+            log_xk = k * lx
+            m = float(np.max(log_xk))
+            if not math.isfinite(m):
+                return 1e10
+            w = np.exp(log_xk - m)
+            denom = float(np.sum(w))
             if denom <= 0.0 or not math.isfinite(denom):
                 return 1e10
-            return float(np.sum(xk * lx) / denom - float(np.mean(lx)) - 1.0 / k)
+            return float(np.sum(w * lx) / denom - mean_lx - 1.0 / k)
 
         lo, hi = -4.0, 4.0
         while score_eq(lo) > 0.0 and lo > -12.0:
@@ -1466,7 +1472,10 @@ def distribution_parameters(
             hi += 2.0
         log_k = optimize.brentq(score_eq, lo, hi, xtol=1e-12, maxiter=1000)
         k = math.exp(log_k)
-        sc = (float(np.mean(xs ** k)) ** (1.0 / k)) * us
+        log_xk = k * lx
+        m = float(np.max(log_xk))
+        log_mean_xk = m + math.log(float(np.mean(np.exp(log_xk - m))))
+        sc = math.exp(log_mean_xk / k) * us
         return {"beta": k, "theta": sc}
 
     if distribution == "3ParameterLognormal":
