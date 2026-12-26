@@ -30,7 +30,7 @@ Form
 	{
 		AvailableVariablesList	{ name: "allVariablesList"																				}
 		AssignedVariablesList	{ name: "outcome";			title: qsTr("Outcomes");	allowedColumns: ["nominal"];	info: qsTr("The binary detection outcome (detected / not detected).")		}
-		AssignedVariablesList	{ name: "covariate";		title: qsTr("Covariates");	singleVariable: true;	info: qsTr("The continuous covariate that drives detection, e.g. flaw size.")						}
+		AssignedVariablesList	{ name: "covariate";		title: qsTr("Covariates");	allowedColumns: ["scale"];	singleVariable: true;	info: qsTr("The continuous covariate that drives detection, e.g. flaw size.")						}
 	}
 
 	Group
