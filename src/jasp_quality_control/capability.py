@@ -18,6 +18,8 @@ from pydantic import Field, field_validator, model_validator
 from scipy import optimize, special, stats
 
 import jasp
+import jasp_graphs as jg
+import jasp_stats as js
 
 from ._common import (
     ControlChartRulesMixin,
@@ -562,7 +564,7 @@ def _johnson_eval_z(z: float, arr: np.ndarray) -> tuple[float, dict[str, Any] | 
         res = fn(arr, q)
         if res is None:
             continue
-        w = float(stats.shapiro(res["y"]).statistic)
+        w, _ = js.shapiro_wilk(res["y"])
         if math.isfinite(w) and w > best_w:
             best_w = w
             best_res = res
@@ -1151,31 +1153,14 @@ def _prob_y_transform(p: np.ndarray, dist: str, shape: float | None = None) -> n
 
 
 def _pretty_breaks(vmin: float, vmax: float, n: int = 5) -> np.ndarray:
-    """Clean R-style pretty axis breaks covering [vmin, vmax]."""
+    """Clean R-style pretty axis breaks covering [vmin, vmax] via `jasp_graphs.pretty_breaks`."""
     if not (math.isfinite(vmin) and math.isfinite(vmax)):
-        return np.array([0.0, 1.0])
+        return np.array([0.0, 1.0], dtype=np.float64)
     if vmax <= vmin:
         span = abs(vmin) * 0.1 if vmin != 0.0 else 1.0
         vmin -= span
         vmax += span
-    raw_step = (vmax - vmin) / max(1, n)
-    exp = math.floor(math.log10(raw_step))
-    frac = raw_step / (10.0 ** exp)
-    if frac <= 1.5:
-        nice_frac = 1.0
-    elif frac <= 3.0:
-        nice_frac = 2.0
-    elif frac <= 7.0:
-        nice_frac = 5.0
-    else:
-        nice_frac = 10.0
-    step = nice_frac * (10.0 ** exp)
-    lo = math.floor(vmin / step + 1e-10) * step
-    hi = math.ceil(vmax / step - 1e-10) * step
-    count = int(round((hi - lo) / step)) + 1
-    if count > 200 or count < 2:
-        return np.linspace(vmin, vmax, max(2, n + 1))
-    return lo + np.arange(count, dtype=np.float64) * step
+    return jg.pretty_breaks(vmin, vmax, n=max(1, int(n)), min_n=1)
 
 
 def _probability_tick_labels(values: Sequence[float], decimals: int = 3) -> list[str]:
@@ -1691,7 +1676,7 @@ def _step_transform_data(
         return {"matrix": mat, "parameters": {}, "error": f"Data could not be transformed: {exc}"}
 
     y_fin = y[np.isfinite(y)]
-    if bool(np.any(np.isinf(y))) or len(y_fin) == 0 or (len(y_fin) > 1 and float(np.std(y_fin, ddof=1)) == 0.0):
+    if bool(np.any(np.isinf(y))) or len(y_fin) == 0 or (len(y_fin) > 1 and js.safe_std(y_fin, ddof=1) == 0.0):
         return {
             "matrix": mat,
             "parameters": params,
@@ -1749,8 +1734,7 @@ def _step_stage_normal_stats(
     """Per-stage summary statistics & within-subgroup SD/df for Normal capability analysis."""
     all_fin = stage_mat[np.isfinite(stage_mat)]
     n = int(len(all_fin))
-    mean_v = float(np.mean(all_fin)) if n > 0 else float("nan")
-    sdo = float(np.std(all_fin, ddof=1)) if n > 1 else float("nan")
+    mean_v, sdo = js.safe_mean_and_std(all_fin, ddof=1)
     sdw, df_within = _within_sd_and_df(stage_mat, sd_method_gt1, sd_method_eq1, mr_length, unbiasing)
     return {
         "n": n,
@@ -1774,7 +1758,8 @@ def _step_fit_stage_distribution(
     fix_arg = dict(fix_arg_items) if fix_arg_items else None
     try:
         if distribution == "normal":
-            params = {"beta": float(np.mean(fin)), "theta": float(np.std(fin, ddof=1)) if len(fin) > 1 else float("nan")}
+            mu_n, sd_n = js.safe_mean_and_std(fin, ddof=1)
+            params = {"beta": mu_n, "theta": sd_n}
         else:
             params = distribution_parameters(fin, distribution, fix_arg=fix_arg)
         return {"ok": True, "params": params, "error": None}
@@ -1799,15 +1784,19 @@ def _step_stage_probability_analysis(
 
     try:
         if distribution == "normal":
-            params = {"beta": float(np.mean(fin)), "theta": float(np.std(fin, ddof=1))}
+            mu_n, sd_n = js.safe_mean_and_std(fin, ddof=1)
+            params = {"beta": mu_n, "theta": sd_n}
         else:
             params = distribution_parameters(fin, distribution, fix_arg=None)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
-    ad_stat = _anderson_darling_stat(fin, distribution, params)
     shape_for_p = params.get("beta") if distribution == "gamma" else None
-    ad_p = _ad_pvalue_distribution(ad_stat, n, distribution, shape=shape_for_p)
+    if distribution == "normal" and n > 7:
+        ad_stat, ad_p = js.ad_norm_test(fin)
+    else:
+        ad_stat = _anderson_darling_stat(fin, distribution, params)
+        ad_p = _ad_pvalue_distribution(ad_stat, n, distribution, shape=shape_for_p)
 
     # Plotting positions & y-axis transform
     p_emp = _rank_probabilities(fin, rank_method)
@@ -3651,8 +3640,7 @@ def _compute_non_normal_stage_metrics(
     """Compute Non-Normal capability indices (percentile or nonConformance/zScore) & PPMs."""
     fin = stage_vals[np.isfinite(stage_vals)]
     n = int(len(fin))
-    mean_v = float(np.mean(fin)) if n > 0 else float("nan")
-    sd_v = float(np.std(fin, ddof=1)) if n > 1 else float("nan")
+    mean_v, sd_v = js.safe_mean_and_std(fin, ddof=1)
 
     has_lsl = opts.lower_specification_limit
     has_usl = opts.upper_specification_limit
@@ -3811,8 +3799,11 @@ def _build_non_normal_capability_nodes(
                         )
                     )
                     continue
-                sdo_st = float(np.std(st_vals, ddof=1)) if len(st_vals) > 1 else 1.0
-                mean_st = float(np.mean(st_vals)) if len(st_vals) > 0 else 0.0
+                mean_st, sdo_st = js.safe_mean_and_std(st_vals, ddof=1)
+                if not math.isfinite(mean_st):
+                    mean_st = 0.0
+                if not math.isfinite(sdo_st):
+                    sdo_st = 1.0
                 chart = _build_capability_plot_chart(
                     st_vals,
                     dist,

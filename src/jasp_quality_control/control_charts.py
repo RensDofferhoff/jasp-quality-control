@@ -23,6 +23,7 @@ from pydantic import Field
 from scipy import stats
 
 import jasp
+import jasp_stats as js
 
 from ._common import (
     ControlChartRulesMixin,
@@ -336,34 +337,21 @@ def _step_autocorrelation(
     x = np.asarray(values, dtype=np.float64).ravel()
     n = len(x)
     eff_lags = max(1, min(int(max_lags), n - 1))
-    xc = x - float(np.mean(x))
-    denom = float(np.sum(xc ** 2))
-    acf_vals = np.empty(eff_lags + 1, dtype=np.float64)
-    acf_vals[0] = 1.0
-    for lag in range(1, eff_lags + 1):
-        if denom > 0.0:
-            acf_vals[lag] = float(np.sum(xc[: n - lag] * xc[lag:]) / denom)
-        else:
-            acf_vals[lag] = 0.0
+    lags, acf_vals = js.compute_sample_acf(x, max_lag=eff_lags)
+    if not bool(np.all(np.isfinite(acf_vals))):
+        acf_vals = np.where(lags == 0, 1.0, 0.0)
 
-    # Mirror variablesChartsIndividuals.R lines 209-213:
-    # lag.acf = [0, 0, acf[1], acf[2], ..., acf[eff_lags - 1]]
-    lag_acf = np.zeros(eff_lags + 1, dtype=np.float64)
-    if eff_lags >= 2:
-        lag_acf[2:] = acf_vals[1:eff_lags]
-    cumsum_sq = np.cumsum(lag_acf ** 2)
-    acf_std = np.sqrt((1.0 / float(n)) * (1.0 + 2.0 * cumsum_sq))
-    acf_std[0] = 0.0
-
+    bounds_pos = js.compute_acf_bartlett_bounds(acf_vals[1:], n, ci_level=ci_level)
     z_crit = float(stats.norm.ppf((1.0 + ci_level) / 2.0))
-    upper = z_crit * acf_std
-    lower = -z_crit * acf_std
+    upper = np.concatenate([[0.0], bounds_pos])
+    lower = -upper
+    acf_std = np.concatenate([[0.0], bounds_pos / z_crit if z_crit > 0.0 else np.zeros_like(bounds_pos)])
     return {
-        "lags": list(range(eff_lags + 1)),
-        "acf": [float(v) for v in acf_vals],
-        "acf_std": [float(v) for v in acf_std],
-        "upper": [float(v) for v in upper],
-        "lower": [float(v) for v in lower],
+        "lags": [int(v) for v in lags.tolist()],
+        "acf": [float(v) for v in acf_vals.tolist()],
+        "acf_std": [float(v) for v in acf_std.tolist()],
+        "upper": [float(v) for v in upper.tolist()],
+        "lower": [float(v) for v in lower.tolist()],
         "n": int(n),
     }
 
@@ -2756,10 +2744,9 @@ def _cov_to_corr(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     sds = np.sqrt(diag)
     if not np.all(np.isfinite(sds)) or np.any(sds <= 0.0):
         return None
-    corr = cov / np.outer(sds, sds)
+    corr = js.cov2cor(cov)
     if not np.all(np.isfinite(corr)):
         return None
-    np.fill_diagonal(corr, 1.0)
     return sds, corr
 
 
@@ -3134,7 +3121,7 @@ def multivariate_control_charts(
         fin = x_raw[:, j][np.isfinite(x_raw[:, j])]
         if len(fin) < 3:
             raise ValueError(f"Variable '{decode_col(data, col)}' has fewer than 3 observations.")
-        if float(np.var(fin, ddof=1)) == 0.0:
+        if js.safe_var(fin, ddof=1) == 0.0:
             raise ValueError(f"Variable '{decode_col(data, col)}' has zero variance.")
 
     stage_raw: list[str | None] | None = None

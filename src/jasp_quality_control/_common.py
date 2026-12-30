@@ -20,6 +20,7 @@ from scipy import integrate, optimize, special, stats
 
 import jasp
 import jasp_graphs as jg
+import jasp_stats as js
 
 
 # ---------------------------------------------------------------------------
@@ -194,39 +195,7 @@ def col_to_float_array(
     if dtype == pl.Time or isinstance(dtype, pl.Time):
         arr = series.cast(pl.Int64).cast(pl.Float64).to_numpy(writable=False)
         return np.array(arr, dtype=np.float64, copy=True) / 1e9
-    if (
-        dtype
-        in (
-            pl.Float64,
-            pl.Float32,
-            pl.Int64,
-            pl.Int32,
-            pl.Int16,
-            pl.Int8,
-            pl.UInt64,
-            pl.UInt32,
-            pl.UInt16,
-            pl.UInt8,
-            pl.Boolean,
-        )
-        or isinstance(dtype, pl.Decimal)
-    ):
-        arr = series.cast(pl.Float64).to_numpy(writable=False)
-        return np.array(arr, dtype=np.float64, copy=True)
-    # Enum / Categorical / String: try numeric parsing
-    raw = col_to_str_list(series)
-    out = np.full(len(raw), np.nan, dtype=np.float64)
-    for i, v in enumerate(raw):
-        if v is None:
-            continue
-        s = str(v).strip()
-        if not s:
-            continue
-        try:
-            out[i] = float(s)
-        except ValueError:
-            pass
-    return out
+    return np.array(jasp.series_to_numeric(series).to_numpy(writable=False), dtype=np.float64, copy=True)
 
 
 def col_to_str_list(series: pl.Series) -> list[str | None]:
@@ -246,15 +215,7 @@ def col_to_str_list(series: pl.Series) -> list[str | None]:
         return [None if v is None else v.strftime(fmt) for v in raw_ts]
     if isinstance(dtype, pl.Duration):
         return [None if v is None else str(v) for v in series.to_list()]
-    vals = series.cast(pl.Utf8).to_list()
-    out: list[str | None] = []
-    for v in vals:
-        if v is None:
-            out.append(None)
-        else:
-            s = str(v)
-            out.append(None if s == "" else s)
-    return out
+    return [None if (v is None or v == "") else v for v in jasp.series_to_factor_labels(series)]
 
 
 # ---------------------------------------------------------------------------
@@ -705,7 +666,7 @@ def sd_xbar(
         return float(np.sum((n_vec - 1) * ranges / d2s) / denom)
 
     # Row sample standard deviations (ddof=1)
-    row_sd = np.array([float(np.std(r[np.isfinite(r)], ddof=1)) for r in sub], dtype=np.float64)
+    row_sd = np.array([js.safe_std(r[np.isfinite(r)], ddof=1) for r in sub], dtype=np.float64)
 
     if sd_type == "s":
         valid = np.isfinite(row_sd)
@@ -1213,7 +1174,7 @@ def g_chart_statistics(intervals: np.ndarray, phase2_proportion: float | None = 
 
 
 def _qc_spread(data: np.ndarray) -> float:
-    s = float(np.std(data, ddof=1)) if len(data) > 1 else 1.0
+    s = js.safe_std(data, ddof=1) if len(data) > 1 else 1.0
     return s if (math.isfinite(s) and s > 0.0) else 1.0
 
 
@@ -1316,7 +1277,7 @@ def _elnorm3_start(data: np.ndarray) -> tuple[float, float, float]:
     g_opt = x_min - math.exp(float(res.x)) if res.success and float(res.fun) < best_ll else best_g
     lx = np.log(x - g_opt)
     mu = float(np.mean(lx))
-    sd = float(np.std(lx, ddof=1)) if len(lx) > 1 else 1.0
+    sd = js.safe_std(lx, ddof=1) if len(lx) > 1 else 1.0
     return mu, max(sd, 1e-6), g_opt
 
 
@@ -1349,7 +1310,8 @@ def distribution_parameters(
             return {"beta": fix["meanlog"], "theta": fix["sdlog"]}
         if not fix:
             # EnvStats::elnorm MVUE uses ddof=1 for sdlog
-            return {"beta": float(np.mean(lx)), "theta": float(np.std(lx, ddof=1))}
+            mu_lx, sd_lx = js.safe_mean_and_std(lx, ddof=1)
+            return {"beta": mu_lx, "theta": sd_lx}
         # MLE with one fixed argument (closed form!)
         if "meanlog" in fix:
             mu = fix["meanlog"]
@@ -1762,7 +1724,7 @@ def control_chart_calculations(
                 sigma = sd_xbar(mat, sd_type="s", unbiasing_constant_used=unbiasing_constant_used)
             last_sigma = sigma
             plot_stat = np.array(
-                [float(np.std(r[np.isfinite(r)], ddof=1)) if np.sum(np.isfinite(r)) > 1 else np.nan for r in st_mat],
+                [js.safe_std(r[np.isfinite(r)], ddof=1) if np.sum(np.isfinite(r)) > 1 else np.nan for r in st_mat],
                 dtype=np.float64,
             )
             l_v, u_v = control_limits(sigma=sigma, n=n_eff, k=n_sigmas_control_limits, chart_type="s", unbiasing_constant_used=unbiasing_constant_used)

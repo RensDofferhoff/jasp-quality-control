@@ -32,6 +32,7 @@ from scipy import optimize, stats
 import jasp
 from jasp.results import NodeError
 import jasp_graphs as jg
+import jasp_stats as js
 
 from ._common import (
     col_to_float_array,
@@ -2050,29 +2051,11 @@ class _LinearFit:
 
 
 def _left_to_right_qr_rank(X: np.ndarray, tol: float = 1e-7) -> tuple[list[int], list[int]]:
-    """Left-to-right incremental Gram-Schmidt rank test matching R's `dqrdc2` column dropping order."""
+    """Left-to-right incremental Gram-Schmidt rank test via `jasp_stats.qr_independent_cols`."""
     n, p = X.shape
-    kept: list[int] = []
-    dropped: list[int] = []
-    q_cols: list[np.ndarray] = []
-
-    for j in range(p):
-        col = X[:, j].astype(np.float64, copy=True)
-        orig_norm = float(np.linalg.norm(col))
-        if orig_norm == 0.0:
-            dropped.append(j)
-            continue
-        # Two passes of Modified Gram-Schmidt for numerical stability
-        v = col.copy()
-        for _ in range(2):
-            for q in q_cols:
-                v = v - float(np.dot(q, v)) * q
-        rem_norm = float(np.linalg.norm(v))
-        if rem_norm <= tol * orig_norm or len(kept) >= n:
-            dropped.append(j)
-        else:
-            q_cols.append(v / rem_norm)
-            kept.append(j)
+    kept = js.qr_independent_cols(X, tol=tol)[:n]
+    kept_set = set(kept)
+    dropped = [j for j in range(p) if j not in kept_set]
     return kept, dropped
 
 
@@ -2142,19 +2125,15 @@ def _encode_single_var_columns(
     n = len(vals_str)
     if L < 2:
         return np.empty((n, 0), dtype=np.float64), [], []
+    cmat = js.sum_contrast_matrix(L)
     mat = np.zeros((n, L - 1), dtype=np.float64)
     lvl_to_idx = {lv: idx for idx, lv in enumerate(lvls)}
-    last = L - 1
     for i, v in enumerate(vals_str):
         if v is None:
             continue
         idx = lvl_to_idx.get(v)
-        if idx is None:
-            continue
-        if idx == last:
-            mat[i, :] = -1.0
-        else:
-            mat[i, idx] = 1.0
+        if idx is not None:
+            mat[i, :] = cmat[idx, :]
     names = [f"{spec.display}{c + 1}" for c in range(L - 1)]
     meta = [((spec.token, c),) for c in range(L - 1)]
     return mat, names, meta
@@ -2568,11 +2547,9 @@ def _compute_vif(fit: _LinearFit) -> np.ndarray:
     if len(est) < 2:
         return vif
     X_sub = fit.X[:, est]
-    # Guard constant columns
-    stds = np.std(X_sub, axis=0, ddof=1)
-    if np.any(stds <= 0.0):
+    corr = js.safe_corrcoef_matrix(X_sub)
+    if not bool(np.all(np.isfinite(corr))):
         return vif
-    corr = np.corrcoef(X_sub, rowvar=False)
     try:
         inv_corr = np.linalg.inv(corr)
     except np.linalg.LinAlgError:

@@ -27,6 +27,7 @@ from scipy import stats
 
 import jasp
 import jasp_graphs as jg
+import jasp_stats as js
 
 from ._common import (
     ControlChartRulesMixin,
@@ -682,7 +683,7 @@ def _compute_type1_gauge(
     tol_ub = reference + (k_pct / 200.0) * tolerance
 
     if n >= 2:
-        sd = float(np.std(values, ddof=1))
+        sd = js.safe_std(values, ddof=1)
         sv = sd * sv_mult
         if sv > 0.0:
             cg = ((k_pct / 100.0) * tolerance) / sv
@@ -856,19 +857,22 @@ def _build_type1_run_chart(
 
 
 def _compute_hist_edges(values: np.ndarray, bin_type: str, manual_bins: int) -> np.ndarray:
-    n = len(values)
-    vmin, vmax = float(np.min(values)), float(np.max(values))
-    if vmax <= vmin:
-        return np.array([vmin - 0.5, vmax + 0.5], dtype=np.float64)
-    if bin_type == "manual":
-        n_bins = max(3, int(manual_bins))
-        return np.linspace(vmin, vmax, n_bins + 1)
-    if bin_type == "scott":
-        return np.histogram_bin_edges(values, bins="scott")
-    if bin_type == "freedmanDiaconis":
-        return np.histogram_bin_edges(values, bins="fd")
-    # Default: Sturges
-    return np.histogram_bin_edges(values, bins="sturges")
+    kind_map = {
+        "manual": "manual",
+        "scott": "scott",
+        "freedmanDiaconis": "fd",
+        "fd": "fd",
+        "doane": "doane",
+        "sturges": "sturges",
+    }
+    kind = kind_map.get(bin_type, "sturges")
+    edges, _ = jg.histogram_bin_edges(
+        values,
+        bin_width_type=kind,
+        manual_bins=max(3, int(manual_bins)),
+        use_pretty=(kind != "manual"),
+    )
+    return edges
 
 
 def _build_type1_histogram(
@@ -2507,7 +2511,7 @@ def _compute_gauge_linearity(
         mean_p = float(np.mean(y_p))
         bias_p = mean_p - ref_p
         p_val = float(stats.ttest_1samp(y_p - ref_p, 0.0).pvalue)
-        v_p = float(np.var(y_p, ddof=1))
+        v_p = js.safe_var(y_p, ddof=1)
         n_vec.append(len(y_p))
         var_vec.append(v_p)
         refs_seen.append(ref_p)
@@ -2807,7 +2811,7 @@ def msa_gauge_linearity(data: jasp.Dataset, opts: MsaGaugeLinearityOptions) -> j
     no_var_parts = [
         p
         for p in part_order
-        if float(np.var(meas_clean[np.array([pv == p for pv in parts_clean], dtype=bool)], ddof=1)) == 0.0
+        if js.safe_var(meas_clean[np.array([pv == p for pv in parts_clean], dtype=bool)], ddof=1) == 0.0
     ]
     if no_var_parts:
         report.callout(
@@ -2947,13 +2951,8 @@ def _aaa_ci_single(m: int, n: int) -> tuple[float | None, float | None]:
 
 def _canonical_rating_str(val: Any) -> str:
     """Canonical string for categorical comparison (integer-valued floats normalized to int string)."""
-    if isinstance(val, (int, np.integer)):
-        return str(int(val))
-    if isinstance(val, (float, np.floating)):
-        f = float(val)
-        if math.isfinite(f) and f == math.trunc(f):
-            return str(int(f))
-        return repr(f)
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        return jasp.format_level_value(val)
     s = str(val).strip()
     try:
         f = float(s)
@@ -2966,19 +2965,12 @@ def _canonical_rating_str(val: Any) -> str:
 
 def _try_parse_numeric_col(series: pl.Series) -> np.ndarray | None:
     """Convert numeric or all-numeric string/factor series to float64; return None if non-numeric text exists."""
-    if series.dtype in (pl.Float64, pl.Float32, pl.Int64, pl.Int32, pl.Int16, pl.Int8, pl.UInt64, pl.UInt32, pl.UInt16, pl.UInt8):
-        return series.cast(pl.Float64).to_numpy(writable=False).astype(np.float64, copy=True)
-    raw = series.cast(pl.Utf8).to_list()
-    out = np.empty(len(raw), dtype=np.float64)
-    for i, v in enumerate(raw):
-        if v is None:
-            out[i] = np.nan
-            continue
-        try:
-            out[i] = float(str(v).strip())
-        except ValueError:
-            return None
-    return out
+    if series.dtype == pl.Boolean:
+        return None
+    num_s = jasp.series_to_numeric(series)
+    if num_s.null_count() > series.null_count():
+        return None
+    return np.array(num_s.to_numpy(writable=False), dtype=np.float64, copy=True)
 
 
 def _ordinal_scale_merge(level_lists: list[list[str] | None]) -> list[str] | None:
@@ -3060,11 +3052,8 @@ def _all_trial_pairs_cor(mat1: np.ndarray, mat2: np.ndarray) -> float | None:
     _, m2 = mat2.shape
     xs = np.repeat(mat1, m2, axis=1).ravel()
     ys = np.tile(mat2, (1, m1)).ravel()
-    sx = float(np.std(xs))
-    sy = float(np.std(ys))
-    if sx == 0.0 or sy == 0.0:
-        return None
-    return float(np.corrcoef(xs, ys)[0, 1])
+    r = js.safe_corrcoef_pair(xs, ys)
+    return r if math.isfinite(r) else None
 
 
 def _kendall_tau_between(x: np.ndarray, y: np.ndarray) -> float | None:
@@ -4451,47 +4440,30 @@ class ProbabilityOfDetectionOptions(jasp.OptionsModel):
 
 
 def _pod_link_funcs(link: str) -> tuple[Any, Any, Any]:
-    """Return `(linkinv, linkfun, mu_eta)` for binomial GLM."""
+    """Return `(linkinv, linkfun, mu_eta)` for binomial GLM via `jasp_stats.glm`."""
     lk = link.lower()
-    if lk == "probit":
-        return (
-            lambda eta: stats.norm.cdf(eta),
-            lambda mu: stats.norm.ppf(np.clip(mu, 1e-15, 1.0 - 1e-15)),
-            lambda eta: np.maximum(stats.norm.pdf(eta), 1e-15),
-        )
-    if lk == "cloglog":
-        return (
-            lambda eta: -np.expm1(-np.exp(np.clip(eta, -30.0, 30.0))),
-            lambda mu: np.log(-np.log1p(-np.clip(mu, 1e-15, 1.0 - 1e-15))),
-            lambda eta: np.maximum(np.exp(np.clip(eta, -30.0, 30.0) - np.exp(np.clip(eta, -30.0, 30.0))), 1e-15),
-        )
     if lk == "loglog":
         return (
-            lambda eta: np.exp(-np.exp(np.clip(-eta, -30.0, 30.0))),
-            lambda mu: -np.log(-np.log(np.clip(mu, 1e-15, 1.0 - 1e-15))),
-            lambda eta: np.maximum(np.exp(np.clip(-eta, -30.0, 30.0) - np.exp(np.clip(-eta, -30.0, 30.0))), 1e-15),
+            lambda eta: 1.0 - js.link_inv("cloglog", -np.asarray(eta, dtype=np.float64))
+            if np.ndim(eta) > 0
+            else 1.0 - float(js.link_inv("cloglog", -float(eta))),
+            lambda mu: -js.link_fun("cloglog", 1.0 - np.asarray(mu, dtype=np.float64))
+            if np.ndim(mu) > 0
+            else -float(js.link_fun("cloglog", 1.0 - float(mu))),
+            lambda eta: js.dmu_deta("cloglog", -np.asarray(eta, dtype=np.float64))
+            if np.ndim(eta) > 0
+            else float(js.dmu_deta("cloglog", -float(eta))),
         )
-    # Default: logit
-    def _expit(eta: Any) -> Any:
-        e = np.asarray(eta, dtype=np.float64)
-        return np.where(e >= 0.0, 1.0 / (1.0 + np.exp(-np.clip(e, -500.0, 500.0))), np.exp(np.clip(e, -500.0, 500.0)) / (1.0 + np.exp(np.clip(e, -500.0, 500.0))))
-
-    def _logit(mu: Any) -> Any:
-        m = np.clip(np.asarray(mu, dtype=np.float64), 1e-15, 1.0 - 1e-15)
-        return np.log(m / (1.0 - m))
-
-    def _d_expit(eta: Any) -> Any:
-        p = _expit(eta)
-        return np.maximum(p * (1.0 - p), 1e-15)
-
-    return _expit, _logit, _d_expit
+    eff = lk if lk in ("logit", "probit", "cloglog") else "logit"
+    return (
+        lambda eta: js.link_inv(eff, eta),
+        lambda mu: js.link_fun(eff, mu),
+        lambda eta: js.dmu_deta(eff, eta),
+    )
 
 
 def _binomial_deviance(y: np.ndarray, mu: np.ndarray) -> float:
-    m = np.clip(mu, 1e-15, 1.0 - 1e-15)
-    t1 = np.where(y > 0.0, y * np.log(np.where(y > 0.0, y / m, 1.0)), 0.0)
-    t2 = np.where(y < 1.0, (1.0 - y) * np.log(np.where(y < 1.0, (1.0 - y) / (1.0 - m), 1.0)), 0.0)
-    return float(2.0 * np.sum(t1 + t2))
+    return float(np.sum(js.unit_deviance("binomial", y, mu)))
 
 
 @jasp.step(cache="auto")
@@ -4501,75 +4473,45 @@ def _fit_pod_glm(
     link: str,
 ) -> dict[str, Any]:
     """Exact IRLS binomial GLM matching R `stats::glm(y ~ x, family = binomial(link))`."""
-    linkinv, linkfun, mu_eta = _pod_link_funcs(link)
     n = len(x)
     X = np.column_stack([np.ones(n, dtype=np.float64), x])
+    lk = link.lower()
+    if lk == "loglog":
+        # loglog(mu) = -log(-log(mu)) is exact sign-flipped cloglog on (1 - y)
+        fit = js.fit_glm_irls(
+            X,
+            1.0 - y,
+            family="binomial",
+            link="cloglog",
+            max_iter=50,
+            tol=1e-10,
+            has_intercept=True,
+            check_cancelled=jasp.check_cancelled,
+        )
+        b0 = -float(fit.coef[0])
+        b1 = -float(fit.coef[1])
+    else:
+        eff = lk if lk in ("logit", "probit", "cloglog") else "logit"
+        fit = js.fit_glm_irls(
+            X,
+            y,
+            family="binomial",
+            link=eff,
+            max_iter=50,
+            tol=1e-10,
+            has_intercept=True,
+            check_cancelled=jasp.check_cancelled,
+        )
+        b0 = float(fit.coef[0])
+        b1 = float(fit.coef[1])
 
-    # R binomial()$initialize: mu = (y + 0.5) / 2
-    mu = (y + 0.5) / 2.0
-    eta = linkfun(mu)
-    dev_old = _binomial_deviance(y, mu)
-    beta = np.zeros(2, dtype=np.float64)
-    converged = False
-    max_iter = 50
-    eps_tol = 1e-10
-
-    for _it in range(max_iter):
-        dmu = mu_eta(eta)
-        var_mu = np.maximum(mu * (1.0 - mu), 1e-15)
-        w = (dmu ** 2) / var_mu
-        z = eta + (y - mu) / dmu
-
-        sw = np.sqrt(np.maximum(w, 1e-30))
-        Xw = X * sw[:, None]
-        zw = z * sw
-        beta_new, _, _, _ = np.linalg.lstsq(Xw, zw, rcond=None)
-        eta_new = X @ beta_new
-        mu_new = np.clip(linkinv(eta_new), 1e-15, 1.0 - 1e-15)
-        dev_new = _binomial_deviance(y, mu_new)
-
-        # Step-halving if deviance increased or non-finite (matches R glm.fit)
-        if _it > 0 and (not math.isfinite(dev_new) or dev_new > dev_old + 1e-8):
-            step_beta = beta_new.copy()
-            for _halve in range(25):
-                step_beta = 0.5 * (step_beta + beta)
-                eta_try = X @ step_beta
-                mu_try = np.clip(linkinv(eta_try), 1e-15, 1.0 - 1e-15)
-                dev_try = _binomial_deviance(y, mu_try)
-                if math.isfinite(dev_try) and dev_try <= dev_old + 1e-8:
-                    beta_new = step_beta
-                    eta_new = eta_try
-                    mu_new = mu_try
-                    dev_new = dev_try
-                    break
-
-        beta = beta_new
-        eta = eta_new
-        mu = mu_new
-        if abs(dev_new - dev_old) / (0.1 + abs(dev_new)) < eps_tol:
-            converged = True
-            dev_old = dev_new
-            break
-        dev_old = dev_new
-
-    # Final Fisher information covariance matrix
-    dmu = mu_eta(eta)
-    var_mu = np.maximum(mu * (1.0 - mu), 1e-15)
-    w = (dmu ** 2) / var_mu
-    xtwx = X.T @ (X * w[:, None])
-    try:
-        cov = np.linalg.inv(xtwx)
-    except np.linalg.LinAlgError:
-        cov = np.linalg.pinv(xtwx)
-
-    aic = float(dev_old + 2.0 * 2.0)
     return {
-        "b0": float(beta[0]),
-        "b1": float(beta[1]),
-        "cov": cov.tolist(),
-        "deviance": float(dev_old),
-        "aic": aic,
-        "converged": converged,
+        "b0": b0,
+        "b1": b1,
+        "cov": fit.cov.tolist(),
+        "deviance": float(fit.deviance),
+        "aic": float(fit.aic),
+        "converged": bool(fit.converged),
         "nUniqueY": int(len(np.unique(y))),
     }
 
@@ -4694,14 +4636,14 @@ def _build_pod_detection_plot(
         dens_rows: list[dict[str, Any]] = []
         d0_y = None
         d1_y = None
-        if len(x0) > 2 and float(np.std(x0)) > 0.0:
+        if len(x0) > 2 and js.safe_std(x0, ddof=0) > 0.0:
             try:
-                d0_y = stats.gaussian_kde(x0)(x_grid)
+                d0_y = jg.gaussian_kde(x0, x_grid)
             except Exception:
                 d0_y = None
-        if len(x1) > 2 and float(np.std(x1)) > 0.0:
+        if len(x1) > 2 and js.safe_std(x1, ddof=0) > 0.0:
             try:
-                d1_y = stats.gaussian_kde(x1)(x_grid)
+                d1_y = jg.gaussian_kde(x1, x_grid)
             except Exception:
                 d1_y = None
         max_d = max(
@@ -4876,7 +4818,7 @@ def probability_of_detection(data: jasp.Dataset, opts: ProbabilityOfDetectionOpt
         return report
 
     x_base = np.array([cov_raw[i] for i in keep], dtype=np.float64)
-    if float(np.var(x_base)) == 0.0:
+    if js.safe_var(x_base, ddof=0) == 0.0:
         report.callout("pod_error_var", f"Variance is zero in {cov_base_label}.", level="error", title="Probability of Detection")
         return report
 
