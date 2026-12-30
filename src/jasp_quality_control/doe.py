@@ -26,7 +26,7 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from scipy import optimize, stats
 
 import jasp
@@ -34,17 +34,11 @@ from jasp.results import NodeError
 import jasp_graphs as jg
 
 from ._common import (
-    coerce_ci,
-    coerce_float,
-    coerce_int,
-    coerce_single_str,
-    coerce_str_list,
     col_to_float_array,
     col_to_str_list,
     decode_col,
     safe_float,
     slug,
-    unwrap_qml,
 )
 
 # ---------------------------------------------------------------------------
@@ -122,10 +116,6 @@ def _format_opt_val(val: float) -> str:
     return s
 
 
-def _make_footnotes(texts: Sequence[str], prefix: str = "fn") -> list[jasp.Footnote]:
-    return [jasp.Footnote(id=slug(f"{prefix}_{i}"), text=t) for i, t in enumerate(texts, start=1) if t]
-
-
 def _error_table_node(node_id: str, title: str, message: str) -> jasp.TableNode:
     return jasp.TableNode(
         id=slug(node_id),
@@ -154,83 +144,77 @@ def _error_plot_node(node_id: str, title: str, message: str) -> jasp.VegaLitePlo
 # ---------------------------------------------------------------------------
 
 
-class DoeFactorialOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
+class DoeFactorialOptions(jasp.OptionsModel):
     # ShowAndExportDesign.qml
-    display_design: bool = Field(default=True, alias="displayDesign")
-    coded_output: bool = Field(default=False, alias="codedOutput")
-    run_order: str = Field(default="runOrderRandom", alias="runOrder")
-    actual_exporter: bool = Field(default=False, alias="actualExporter")
-    export_design_file: str = Field(default="", alias="exportDesignFile")
+    display_design: jasp.QmlBool = True
+    coded_output: jasp.QmlBool = False
+    run_order: jasp.QmlStr = "runOrderRandom"
+    actual_exporter: jasp.QmlBool = False
+    export_design_file: jasp.QmlStr = ""
 
     # doeFactorial.qml
-    number_of_categorical: int = Field(default=3, alias="numberOfCategorical")
-    categorical_no_levels: int = Field(default=2, alias="categoricalNoLevels")
-    categorical_variables: Any = Field(default_factory=list, alias="categoricalVariables")
-    factorial_type: str = Field(default="factorialTypeDefault", alias="factorialType")
-    factorial_type_specify_generators: str = Field(default="", alias="factorialTypeSpecifyGenerators")
-    factorial_design_type_split_plot_number_hard_to_change_factors: int = Field(
-        default=1, alias="factorialDesignTypeSplitPlotNumberHardToChangeFactors"
-    )
-    selected_design2: Any = Field(default_factory=list, alias="selectedDesign2")
-    selected_row: int = Field(default=-1, alias="selectedRow")
-    selected_col: int = Field(default=-1, alias="selectedCol")
-    show_alias_structure: bool = Field(default=False, alias="showAliasStructure")
-    set_seed: bool = Field(default=False, alias="setSeed")
-    seed: int = Field(default=1, alias="seed")
-    random_seed: int = Field(default=1, alias="randomSeed")
-    blocks: str = Field(default="1", alias="blocks")
-    centerpoints: int = Field(default=0, alias="centerpoints")
-    replications: int = Field(default=1, alias="replications")
-    repetitions: int = Field(default=0, alias="repetitions")
+    number_of_categorical: jasp.QmlInt = 3
+    categorical_no_levels: jasp.QmlInt = 2
+    categorical_variables: Any = Field(default_factory=list)
+    factorial_type: jasp.QmlStr = "factorialTypeDefault"
+    factorial_type_specify_generators: jasp.QmlStr = ""
+    factorial_design_type_split_plot_number_hard_to_change_factors: jasp.QmlInt = 1
+    selected_design2: Any = Field(default_factory=list)
+    selected_row: jasp.QmlInt = -1
+    selected_col: jasp.QmlInt = -1
+    show_alias_structure: jasp.QmlBool = False
+    set_seed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    random_seed: jasp.QmlInt = 1
+    blocks: jasp.QmlStr = "1"
+    centerpoints: jasp.QmlInt = 0
+    replications: jasp.QmlInt = 1
+    repetitions: jasp.QmlInt = 0
 
     # QML RadioButton leaf names (present in RadioButtonGroup)
-    factorial_type_default: Any = Field(default=None, alias="factorialTypeDefault")
-    factorial_type_specify: Any = Field(default=None, alias="factorialTypeSpecify")
-    factorial_type_split: Any = Field(default=None, alias="factorialTypeSplit")
-    general_full_factorial: Any = Field(default=None, alias="generalFullFactorial")
+    factorial_type_default: Any = None
+    factorial_type_specify: Any = None
+    factorial_type_split: Any = None
+    general_full_factorial: Any = None
 
 
-class DoeRsmOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
+class DoeRsmOptions(jasp.OptionsModel):
     # ShowAndExportDesign.qml
-    display_design: bool = Field(default=True, alias="displayDesign")
-    coded_output: bool = Field(default=False, alias="codedOutput")
-    run_order: str = Field(default="runOrderRandom", alias="runOrder")
-    actual_exporter: bool = Field(default=False, alias="actualExporter")
-    export_design_file: str = Field(default="", alias="exportDesignFile")
+    display_design: jasp.QmlBool = True
+    coded_output: jasp.QmlBool = False
+    run_order: jasp.QmlStr = "runOrderRandom"
+    actual_exporter: jasp.QmlBool = False
+    export_design_file: jasp.QmlStr = ""
 
     # doeResponseSurfaceMethodology.qml
-    design_type: str = Field(default="centralCompositeDesign", alias="designType")
-    number_of_continuous: int = Field(default=2, alias="numberOfContinuous")
-    number_of_categorical: int = Field(default=0, alias="numberOfCategorical")
-    categorical_no_levels: int = Field(default=2, alias="categoricalNoLevels")
-    continuous_variables: Any = Field(default_factory=list, alias="continuousVariables")
-    categorical_variables: Any = Field(default_factory=list, alias="categoricalVariables")
-    selected_design2: Any = Field(default_factory=list, alias="selectedDesign2")
-    selected_row: int = Field(default=-1, alias="selectedRow")
-    selected_col: int = Field(default=-1, alias="selectedCol")
-    alpha_type: str = Field(default="default", alias="alphaType")
-    custom_alpha_value: float = Field(default=1.0, alias="customAlphaValue")
-    center_point_type: str = Field(default="default", alias="centerPointType")
-    custom_cube_block: float = Field(default=0.0, alias="customCubeBlock")
-    custom_axial_block: float = Field(default=0.0, alias="customAxialBlock")
-    set_seed: bool = Field(default=False, alias="setSeed")
-    seed: int = Field(default=123, alias="seed")
-    replicates: int = Field(default=1, alias="replicates")
+    design_type: jasp.QmlStr = "centralCompositeDesign"
+    number_of_continuous: jasp.QmlInt = 2
+    number_of_categorical: jasp.QmlInt = 0
+    categorical_no_levels: jasp.QmlInt = 2
+    continuous_variables: Any = Field(default_factory=list)
+    categorical_variables: Any = Field(default_factory=list)
+    selected_design2: Any = Field(default_factory=list)
+    selected_row: jasp.QmlInt = -1
+    selected_col: jasp.QmlInt = -1
+    alpha_type: jasp.QmlStr = "default"
+    custom_alpha_value: jasp.QmlFloat = 1.0
+    center_point_type: jasp.QmlStr = "default"
+    custom_cube_block: jasp.QmlFloat = 0.0
+    custom_axial_block: jasp.QmlFloat = 0.0
+    set_seed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 123
+    replicates: jasp.QmlInt = 1
 
     # QML RadioButton / commented legacy control names (for 0 jasp-check warnings)
-    central_composite_design: Any = Field(default=None, alias="centralCompositeDesign")
-    box_behnken_design: Any = Field(default=None, alias="boxBehnkenDesign")
+    central_composite_design: Any = None
+    box_behnken_design: Any = None
     alpha_default: Any = Field(default=None, alias="default")
-    face_centered: Any = Field(default=None, alias="faceCentered")
+    face_centered: Any = None
     alpha_custom: Any = Field(default=None, alias="custom")
-    desirability: Any = Field(default=None, alias="desirability")
-    rsm_min: Any = Field(default=None, alias="rsmMin")
-    rsm_max: Any = Field(default=None, alias="rsmMax")
-    rsm_tar: Any = Field(default=None, alias="rsmTar")
+    desirability: Any = None
+    rsm_min: Any = None
+    rsm_max: Any = None
+    rsm_tar: Any = None
     point_min: Any = Field(default=None, alias="Point_Min")
     point_max: Any = Field(default=None, alias="Point_Max")
     point_min_1: Any = Field(default=None, alias="Point_Min_1")
@@ -240,87 +224,83 @@ class DoeRsmOptions(BaseModel):
     point_max_2: Any = Field(default=None, alias="Point_Max_2")
 
 
-class DoeAnalysisOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class DoeAnalysisOptions(jasp.OptionsModel):
+    design_type: jasp.QmlStr = "factorialDesign"
+    dependent_factorial: jasp.QmlVars = Field(default_factory=list)
+    stepwise_method_factorial: jasp.QmlStr = "enter"
+    fixed_factors_factorial: jasp.QmlVars = Field(default_factory=list)
+    continuous_factors_factorial: jasp.QmlVars = Field(default_factory=list)
+    covariates: jasp.QmlVars = Field(default_factory=list)
+    blocks_factorial: jasp.QmlVar = ""
 
-    design_type: str = Field(default="factorialDesign", alias="designType")
-    dependent_factorial: Any = Field(default_factory=list, alias="dependentFactorial")
-    stepwise_method_factorial: str = Field(default="enter", alias="stepwiseMethodFactorial")
-    fixed_factors_factorial: Any = Field(default_factory=list, alias="fixedFactorsFactorial")
-    continuous_factors_factorial: Any = Field(default_factory=list, alias="continuousFactorsFactorial")
-    covariates: Any = Field(default_factory=list, alias="covariates")
-    blocks_factorial: Any = Field(default="", alias="blocksFactorial")
+    dependent_response_surface: jasp.QmlVars = Field(default_factory=list)
+    stepwise_method_response_surface: jasp.QmlStr = "enter"
+    continuous_factors_response_surface: jasp.QmlVars = Field(default_factory=list)
+    fixed_factors_response_surface: jasp.QmlVars = Field(default_factory=list)
+    blocks_response_surface: jasp.QmlVar = ""
 
-    dependent_response_surface: Any = Field(default_factory=list, alias="dependentResponseSurface")
-    stepwise_method_response_surface: str = Field(default="enter", alias="stepwiseMethodResponseSurface")
-    continuous_factors_response_surface: Any = Field(default_factory=list, alias="continuousFactorsResponseSurface")
-    fixed_factors_response_surface: Any = Field(default_factory=list, alias="fixedFactorsResponseSurface")
-    blocks_response_surface: Any = Field(default="", alias="blocksResponseSurface")
+    code_factors_method: jasp.QmlStr = "automatic"
+    code_factors_manual_table: Any = Field(default_factory=list)
+    table_alias: jasp.QmlBool = True
+    table_equation: jasp.QmlBool = True
+    code_factors: jasp.QmlBool = True
+    table_coefficients_ci: jasp.QmlBool = False
+    table_coefficients_ci_level: jasp.QmlCI = 0.95
 
-    code_factors_method: str = Field(default="automatic", alias="codeFactorsMethod")
-    code_factors_manual_table: Any = Field(default_factory=list, alias="codeFactorsManualTable")
-    table_alias: bool = Field(default=True, alias="tableAlias")
-    table_equation: bool = Field(default=True, alias="tableEquation")
-    code_factors: bool = Field(default=True, alias="codeFactors")
-    table_coefficients_ci: bool = Field(default=False, alias="tableCoefficientsCi")
-    table_coefficients_ci_level: float = Field(default=0.95, alias="tableCoefficientsCiLevel")
+    highest_order: jasp.QmlBool = True
+    order: jasp.QmlInt = 2
+    rsm_predefined_model: jasp.QmlBool = True
+    rsm_predefined_terms: jasp.QmlStr = "fullQuadratic"
+    model_terms: Any = Field(default_factory=list)
+    squared_terms: jasp.QmlVars = Field(default_factory=list)
 
-    highest_order: bool = Field(default=True, alias="highestOrder")
-    order: int = Field(default=2, alias="order")
-    rsm_predefined_model: bool = Field(default=True, alias="rsmPredefinedModel")
-    rsm_predefined_terms: str = Field(default="fullQuadratic", alias="rsmPredefinedTerms")
-    model_terms: Any = Field(default_factory=list, alias="modelTerms")
-    squared_terms: Any = Field(default_factory=list, alias="squaredTerms")
+    plot_norm: jasp.QmlBool = False
+    plot_hist: jasp.QmlBool = False
+    plot_fitted: jasp.QmlBool = False
+    plot_run_order: jasp.QmlBool = False
+    four_in_one_residual_plot: jasp.QmlBool = False
 
-    plot_norm: bool = Field(default=False, alias="plotNorm")
-    plot_hist: bool = Field(default=False, alias="plotHist")
-    plot_fitted: bool = Field(default=False, alias="plotFitted")
-    plot_run_order: bool = Field(default=False, alias="plotRunOrder")
-    four_in_one_residual_plot: bool = Field(default=False, alias="fourInOneResidualPlot")
+    main_effects_plot: jasp.QmlBool = False
+    main_effects_plot_ci: jasp.QmlBool = True
+    main_effects_plot_ci_level: jasp.QmlCI = 0.95
+    interaction_plot: jasp.QmlBool = False
+    interaction_plot_ci: jasp.QmlBool = True
+    interaction_plot_ci_level: jasp.QmlCI = 0.95
 
-    main_effects_plot: bool = Field(default=False, alias="mainEffectsPlot")
-    main_effects_plot_ci: bool = Field(default=True, alias="mainEffectsPlotCi")
-    main_effects_plot_ci_level: float = Field(default=0.95, alias="mainEffectsPlotCiLevel")
-    interaction_plot: bool = Field(default=False, alias="interactionPlot")
-    interaction_plot_ci: bool = Field(default=True, alias="interactionPlotCi")
-    interaction_plot_ci_level: float = Field(default=0.95, alias="interactionPlotCiLevel")
+    plot_pareto: jasp.QmlBool = False
+    normal_effects_plot: jasp.QmlBool = False
 
-    plot_pareto: bool = Field(default=False, alias="plotPareto")
-    normal_effects_plot: bool = Field(default=False, alias="normalEffectsPlot")
+    contour_surface_plot: jasp.QmlBool = False
+    contour_surface_plot_type: jasp.QmlStr = "contourPlot"
+    contour_surface_plot_variables: jasp.QmlVars = Field(default_factory=list)
+    contour_surface_plot_response_division: jasp.QmlInt = 5
+    surface_plot_vertical_rotation: jasp.QmlFloat = 20.0
+    surface_plot_horizontal_rotation: jasp.QmlFloat = 330.0
 
-    contour_surface_plot: bool = Field(default=False, alias="contourSurfacePlot")
-    contour_surface_plot_type: str = Field(default="contourPlot", alias="contourSurfacePlotType")
-    contour_surface_plot_variables: Any = Field(default_factory=list, alias="contourSurfacePlotVariables")
-    contour_surface_plot_response_division: int = Field(default=5, alias="contourSurfacePlotResponseDivision")
-    surface_plot_vertical_rotation: float = Field(default=20.0, alias="surfacePlotVerticalRotation")
-    surface_plot_horizontal_rotation: float = Field(default=330.0, alias="surfacePlotHorizontalRotation")
+    responses_response_optimizer: Any = Field(default_factory=list)
+    optimization_solution_table: jasp.QmlBool = True
+    optimization_intervals: jasp.QmlBool = False
+    optimization_intervals_level: jasp.QmlCI = 0.95
+    optimization_plot: jasp.QmlBool = True
+    optimization_plot_prediction_type: jasp.QmlStr = "response"
+    optimization_plot_custom_parameters: jasp.QmlBool = False
+    optimization_plot_custom_parameter_values: Any = Field(default_factory=list)
+    response_optimizer_manual_bounds: jasp.QmlBool = False
+    response_optimizer_manual_target: jasp.QmlBool = False
 
-    responses_response_optimizer: Any = Field(default_factory=list, alias="responsesResponseOptimizer")
-    optimization_solution_table: bool = Field(default=True, alias="optimizationSolutionTable")
-    optimization_intervals: bool = Field(default=False, alias="optimizationIntervals")
-    optimization_intervals_level: float = Field(default=0.95, alias="optimizationIntervalsLevel")
-    optimization_plot: bool = Field(default=True, alias="optimizationPlot")
-    optimization_plot_prediction_type: str = Field(default="response", alias="optimizationPlotPredictionType")
-    optimization_plot_custom_parameters: bool = Field(default=False, alias="optimizationPlotCustomParameters")
-    optimization_plot_custom_parameter_values: Any = Field(
-        default_factory=list, alias="optimizationPlotCustomParameterValues"
-    )
-    response_optimizer_manual_bounds: bool = Field(default=False, alias="responseOptimizerManualBounds")
-    response_optimizer_manual_target: bool = Field(default=False, alias="responseOptimizerManualTarget")
-
-    histogram_bin_width_type: str = Field(default="sturges", alias="histogramBinWidthType")
-    histogram_manual_number_of_bins: float = Field(default=30.0, alias="histogramManualNumberOfBins")
-    sum_of_squares_type: str = Field(default="type3", alias="sumOfSquaresType")
-    squared_terms_coded: bool = Field(default=False, alias="squaredTermsCoded")
+    histogram_bin_width_type: jasp.QmlStr = "sturges"
+    histogram_manual_number_of_bins: jasp.QmlFloat = 30.0
+    sum_of_squares_type: jasp.QmlStr = "type3"
+    squared_terms_coded: jasp.QmlBool = False
 
     # QML RadioButton / rowComponent leaf names (for 0 jasp-check warnings)
-    automatic: Any = Field(default=None, alias="automatic")
-    manual: Any = Field(default=None, alias="manual")
+    automatic: Any = None
+    manual: Any = None
     contour_plot_radio: Any = Field(default=None, alias="contourPlot")
     surface_plot_radio: Any = Field(default=None, alias="surfacePlot")
     low_value_row: Any = Field(default=None, alias="lowValue")
     high_value_row: Any = Field(default=None, alias="highValue")
-    row_variable_levels: Any = Field(default=None, alias="rowVariableLevels")
+    row_variable_levels: Any = None
     squared_term_row: Any = Field(default=None, alias="squaredTerm")
     value_row: Any = Field(default=None, alias="value")
     ro_goal_row: Any = Field(default=None, alias="responseOptimizerGoal")
@@ -345,7 +325,7 @@ def _parse_categorical_table(
     two_level: bool = True,
 ) -> list[tuple[str, list[str]]]:
     """Parse QML TableView `categoricalVariables` into `[(name, [lvl1, lvl2, ...]), ...]`."""
-    unwrapped = unwrap_qml(raw)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw)
     cols: list[list[str]] = []
     if isinstance(unwrapped, list) and unwrapped:
         for col_entry in unwrapped:
@@ -398,7 +378,7 @@ def _parse_categorical_table(
 
 def _parse_continuous_table(raw: Any, n_continuous: int) -> list[tuple[str, float, float]]:
     """Parse QML TableView `continuousVariables` into `[(name, low, high), ...]`."""
-    unwrapped = unwrap_qml(raw)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw)
     cols: list[list[Any]] = []
     if isinstance(unwrapped, list) and unwrapped:
         for col_entry in unwrapped:
@@ -414,8 +394,8 @@ def _parse_continuous_table(raw: Any, n_continuous: int) -> list[tuple[str, floa
         default_nm = chr(65 + i) if i < 26 else f"X{i + 1}"
         if len(cols) >= 3 and i < len(cols[0]):
             nm = str(cols[0][i]).strip() or default_nm
-            low = coerce_float(cols[1][i] if i < len(cols[1]) else -1.0, -1.0)
-            high = coerce_float(cols[2][i] if i < len(cols[2]) else 1.0, 1.0)
+            low = jasp.qml.coerce_float(cols[1][i] if i < len(cols[1]) else -1.0, -1.0)
+            high = jasp.qml.coerce_float(cols[2][i] if i < len(cols[2]) else 1.0, 1.0)
             out.append((nm, low, high))
         else:
             out.append((default_nm, -1.0, 1.0))
@@ -1252,7 +1232,7 @@ def doe_factorial(opts: DoeFactorialOptions) -> jasp.Report:
             jasp.TableColumn(key="value", label="Value", type="int"),
         ],
         rows=summary_rows,
-        footnotes=_make_footnotes(summary_notes, "sum"),
+        footnotes=summary_notes,
     )
 
     if not ready:
@@ -1304,7 +1284,7 @@ def doe_factorial(opts: DoeFactorialOptions) -> jasp.Report:
             "Alias Structure",
             columns=[jasp.TableColumn(key="Aliases", label="Aliases", type="string")],
             rows=[{"Aliases": row_s} for row_s in gen["aliases"]],
-            footnotes=_make_footnotes(alias_notes, "alias"),
+            footnotes=alias_notes,
         )
 
     # Sort rows according to runOrder
@@ -1395,7 +1375,7 @@ def doe_factorial(opts: DoeFactorialOptions) -> jasp.Report:
             "Factorial Design",
             columns=t_cols,
             rows=t_rows,
-            footnotes=_make_footnotes(design_notes, "des"),
+            footnotes=design_notes,
         )
 
     # NEO Dataset Output (ZERO disk I/O!)
@@ -1804,7 +1784,7 @@ def doe_response_surface_methodology(opts: DoeRsmOptions) -> jasp.Report:
                 {"variable": "Continuous factors", "value": k},
                 {"variable": "Discrete factors", "value": n_cat},
             ],
-            footnotes=_make_footnotes(["Please select a row in the design table."], "rsm_sum"),
+            footnotes=["Please select a row in the design table."],
         )
         return report
 
@@ -1857,7 +1837,7 @@ def doe_response_surface_methodology(opts: DoeRsmOptions) -> jasp.Report:
             jasp.TableColumn(key="value", label="Value", type="number"),
         ],
         rows=summary_rows,
-        footnotes=_make_footnotes(sum_notes, "rsm_sum"),
+        footnotes=sum_notes,
     )
 
     if not opts.display_design and not opts.actual_exporter:
@@ -3811,15 +3791,15 @@ def _build_factorial_effect_chart(
 
 def _parse_model_terms_option(raw_terms: Any) -> list[tuple[str, ...]]:
     """Parse QML `modelTerms` list of `{components: [...]}` envelopes."""
-    unwrapped = unwrap_qml(raw_terms)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw_terms)
     out: list[tuple[str, ...]] = []
     if not isinstance(unwrapped, list):
         return out
     for item in unwrapped:
         if isinstance(item, dict) and "components" in item:
-            comps = coerce_str_list(item["components"])
+            comps = jasp.qml.coerce_str_list(item["components"])
         else:
-            comps = coerce_str_list(item)
+            comps = jasp.qml.coerce_str_list(item)
         if comps:
             out.append(tuple(comps))
     return out
@@ -3827,60 +3807,60 @@ def _parse_model_terms_option(raw_terms: Any) -> list[tuple[str, ...]]:
 
 def _parse_manual_coding_table(raw_table: Any) -> dict[str, tuple[str, str]]:
     """Parse QML `codeFactorsManualTable` into `{predictor_key: (low_str, high_str)}`."""
-    unwrapped = unwrap_qml(raw_table)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw_table)
     out: dict[str, tuple[str, str]] = {}
     if not isinstance(unwrapped, list):
         return out
     for row in unwrapped:
         if not isinstance(row, dict):
             continue
-        pred = coerce_single_str(row.get("predictors") or row.get("variable") or row.get("value"))
+        pred = jasp.qml.coerce_single_str(row.get("predictors") or row.get("variable") or row.get("value"))
         if not pred:
             continue
-        lo = str(unwrap_qml(row.get("lowValue", ""))).strip()
-        hi = str(unwrap_qml(row.get("highValue", ""))).strip()
+        lo = str(jasp.qml.unwrap_qml(row.get("lowValue", ""))).strip()
+        hi = str(jasp.qml.unwrap_qml(row.get("highValue", ""))).strip()
         out[pred] = (lo, hi)
     return out
 
 
 def _parse_optimizer_settings(raw_ro: Any) -> list[dict[str, Any]]:
     """Parse QML `responsesResponseOptimizer` rows."""
-    unwrapped = unwrap_qml(raw_ro)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw_ro)
     out: list[dict[str, Any]] = []
     if not isinstance(unwrapped, list):
         return out
     for row in unwrapped:
         if not isinstance(row, dict):
             continue
-        var = coerce_single_str(row.get("variable") or row.get("value"))
+        var = jasp.qml.coerce_single_str(row.get("variable") or row.get("value"))
         if not var:
             continue
         out.append(
             {
                 "variable": var,
-                "goal": coerce_single_str(row.get("responseOptimizerGoal") or "maximize").lower() or "maximize",
-                "lb": coerce_float(row.get("responseOptimizerLowerBound"), 0.0),
-                "target": coerce_float(row.get("responseOptimizerTarget"), 0.5),
-                "ub": coerce_float(row.get("responseOptimizerUpperBound"), 1.0),
-                "weight": max(0.1, min(10.0, coerce_float(row.get("responseOptimizerWeight"), 1.0))),
-                "importance": max(0.1, min(10.0, coerce_float(row.get("responseOptimizerImportance"), 1.0))),
+                "goal": jasp.qml.coerce_single_str(row.get("responseOptimizerGoal") or "maximize").lower() or "maximize",
+                "lb": jasp.qml.coerce_float(row.get("responseOptimizerLowerBound"), 0.0),
+                "target": jasp.qml.coerce_float(row.get("responseOptimizerTarget"), 0.5),
+                "ub": jasp.qml.coerce_float(row.get("responseOptimizerUpperBound"), 1.0),
+                "weight": max(0.1, min(10.0, jasp.qml.coerce_float(row.get("responseOptimizerWeight"), 1.0))),
+                "importance": max(0.1, min(10.0, jasp.qml.coerce_float(row.get("responseOptimizerImportance"), 1.0))),
             }
         )
     return out
 
 
 def _parse_custom_opt_params(raw_params: Any) -> dict[str, str]:
-    unwrapped = unwrap_qml(raw_params)
+    unwrapped = jasp.qml.unwrap_qml_recursive(raw_params)
     out: dict[str, str] = {}
     if not isinstance(unwrapped, list):
         return out
     for row in unwrapped:
         if not isinstance(row, dict):
             continue
-        var = coerce_single_str(row.get("variable"))
+        var = jasp.qml.coerce_single_str(row.get("variable"))
         if not var:
             continue
-        val = unwrap_qml(row.get("value"))
+        val = jasp.qml.unwrap_qml(row.get("value"))
         out[var] = "" if val is None else str(val).strip()
     return out
 
@@ -4615,11 +4595,11 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
     design_type = opts.design_type or "factorialDesign"
 
     if design_type == "factorialDesign":
-        dependents = coerce_str_list(opts.dependent_factorial)
-        discrete_toks = coerce_str_list(opts.fixed_factors_factorial)
-        continuous_toks = coerce_str_list(opts.continuous_factors_factorial)
-        covariate_toks = coerce_str_list(opts.covariates)
-        block_tok = coerce_single_str(opts.blocks_factorial)
+        dependents = list(opts.dependent_factorial)
+        discrete_toks = list(opts.fixed_factors_factorial)
+        continuous_toks = list(opts.continuous_factors_factorial)
+        covariate_toks = list(opts.covariates)
+        block_tok = opts.blocks_factorial
         stepwise_method = opts.stepwise_method_factorial or "enter"
         manual_terms = _parse_model_terms_option(opts.model_terms)
         manual_squared: list[str] = []
@@ -4629,14 +4609,14 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
             and (opts.highest_order or len(manual_terms) > 0)
         )
     else:
-        dependents = coerce_str_list(opts.dependent_response_surface)
-        discrete_toks = coerce_str_list(opts.fixed_factors_response_surface)
-        continuous_toks = coerce_str_list(opts.continuous_factors_response_surface)
+        dependents = list(opts.dependent_response_surface)
+        discrete_toks = list(opts.fixed_factors_response_surface)
+        continuous_toks = list(opts.continuous_factors_response_surface)
         covariate_toks = []
-        block_tok = coerce_single_str(opts.blocks_response_surface)
+        block_tok = opts.blocks_response_surface
         stepwise_method = opts.stepwise_method_response_surface or "enter"
         manual_terms = _parse_model_terms_option(opts.model_terms)
-        manual_squared = coerce_str_list(opts.squared_terms)
+        manual_squared = list(opts.squared_terms)
         ready = (
             len(continuous_toks) >= 1
             and len(dependents) >= 1
@@ -4905,7 +4885,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
     coded_disp = bool(opts.code_factors)
     show_alias = bool(opts.table_alias)
     show_ci = bool(opts.table_coefficients_ci)
-    ci_level = coerce_ci(opts.table_coefficients_ci_level, 0.95)
+    ci_level = float(opts.table_coefficients_ci_level)
     ci_pct = f"{100.0 * ci_level:g}"
 
     for dep in dependents:
@@ -4967,7 +4947,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 jasp.TableColumn(key="predrsq", label="Predictive R\u00B2", type="number"),
             ],
             rows=[st["summary"]],
-            footnotes=_make_footnotes(sum_notes, f"{dep_slug}_sum"),
+            footnotes=sum_notes,
         )
 
         # 2. ANOVA table
@@ -5001,7 +4981,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 jasp.TableColumn(key="pval", label="p", type="pvalue"),
             ],
             rows=anova_info["rows"],
-            footnotes=_make_footnotes(anova_notes, f"{dep_slug}_anova"),
+            footnotes=anova_notes,
         )
 
         # 3. Factor Coding table (only for non-identity coding)
@@ -5124,7 +5104,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
             coef_title,
             columns=c_cols,
             rows=c_rows,
-            footnotes=_make_footnotes(c_notes, f"{dep_slug}_coef"),
+            footnotes=c_notes,
         )
 
         # 5. Discrete Predictor Levels legend table
@@ -5167,7 +5147,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 eq_title,
                 columns=[jasp.TableColumn(key="formula", label="", type="string")],
                 rows=eq_rows,
-                footnotes=_make_footnotes(eq_notes, f"{dep_slug}_eq"),
+                footnotes=eq_notes,
             )
 
         # 7. Stepwise Results table
@@ -5196,7 +5176,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                     jasp.TableColumn(key="formula", label="Formula", type="string"),
                 ],
                 rows=sw["steps"],
-                footnotes=_make_footnotes(sw_notes, f"{dep_slug}_sw"),
+                footnotes=sw_notes,
             )
 
         # 8. Effects Plots (Pareto & Normal Probability Plot of Effects)
@@ -5317,7 +5297,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
         # 10. Contour / Surface Plots
         if opts.contour_surface_plot:
             cs_type = opts.contour_surface_plot_type or "contourPlot"
-            cs_vars = coerce_str_list(opts.contour_surface_plot_variables)
+            cs_vars = list(opts.contour_surface_plot_variables)
             n_div = max(2, min(10, int(opts.contour_surface_plot_response_division)))
             cs_title_prefix = "Contour plot" if cs_type == "contourPlot" else "Surface plot"
             cs_container_title = "Contour plots" if cs_type == "contourPlot" else "Surface plots"
@@ -5442,7 +5422,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
             if opts.main_effects_plot:
                 me_sub = jasp.Report()
                 me_ci = bool(opts.main_effects_plot_ci) and fit_unc.df_resid > 0
-                me_lvl = coerce_ci(opts.main_effects_plot_ci_level, 0.95)
+                me_lvl = float(opts.main_effects_plot_ci_level)
                 if not plot_factors:
                     me_sub._upsert(
                         _error_plot_node(
@@ -5491,7 +5471,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
             if opts.interaction_plot:
                 int_sub = jasp.Report()
                 int_ci = bool(opts.interaction_plot_ci) and fit_unc.df_resid > 0
-                int_lvl = coerce_ci(opts.interaction_plot_ci_level, 0.95)
+                int_lvl = float(opts.interaction_plot_ci_level)
                 raw_pairs = list(itertools.combinations(plot_factors, 2))
                 ordered_pairs = [
                     (b, a) if (a not in continuous_toks and b in continuous_toks) else (a, b)
@@ -5731,7 +5711,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 }
                 for r in resolved_ro
             ],
-            footnotes=_make_footnotes(s_notes, "ro_set"),
+            footnotes=s_notes,
         )
 
         if best_sol is None:
@@ -5774,11 +5754,11 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 "Response Optimizer: Best Solution Found",
                 columns=sol_cols,
                 rows=[sol_row],
-                footnotes=_make_footnotes(sol_notes, "ro_sol"),
+                footnotes=sol_notes,
             )
 
     # Prediction & Confidence Intervals table at Best Solution
-    opt_ci_lvl = coerce_ci(opts.optimization_intervals_level, 0.95)
+    opt_ci_lvl = float(opts.optimization_intervals_level)
     opt_ci_pct = f"{100.0 * opt_ci_lvl:g}"
 
     def _emit_prediction_table(target_rep: jasp.Report, tid: str, title: str, settings: dict[str, Any], extra_notes: Sequence[str] = ()) -> None:
@@ -5825,7 +5805,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                 jasp.TableColumn(key="piUpper", label="Upper", type="number", overtitle=f"{opt_ci_pct}% PI"),
             ],
             rows=p_rows,
-            footnotes=_make_footnotes(notes, f"{tid}_fn"),
+            footnotes=notes,
         )
 
     if opts.optimization_intervals:
@@ -5860,10 +5840,9 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
                     "Response Optimizer Settings",
                     columns=[jasp.TableColumn(key="response", label="Response", type="string")],
                     rows=[],
-                    footnotes=_make_footnotes(
-                        ["Enter values for all predictors to create an optimization Plot with manual input parameters."],
-                        "ro_cust",
-                    ),
+                    footnotes=[
+                        "Enter values for all predictors to create an optimization Plot with manual input parameters."
+                    ],
                 )
                 report.section("ro_plot_section", "Optimization Plot", plot_sub.to_document().nodes)
                 return report
@@ -6101,7 +6080,7 @@ def doe_analysis(data: jasp.Dataset, opts: DoeAnalysisOptions) -> jasp.Report:
             sum_t_title,
             columns=ps_cols,
             rows=[ps_row],
-            footnotes=_make_footnotes(ps_notes, "ro_psum"),
+            footnotes=ps_notes,
         )
 
         if opts.optimization_intervals and use_custom:

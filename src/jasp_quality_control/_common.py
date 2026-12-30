@@ -16,7 +16,6 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy import integrate, optimize, special, stats
 
 import jasp
@@ -24,76 +23,8 @@ import jasp_graphs as jg
 
 
 # ---------------------------------------------------------------------------
-# QML envelope unwrapping & coercion helpers
+# Numeric conversion & D11 helpers
 # ---------------------------------------------------------------------------
-
-
-def unwrap_qml(val: Any) -> Any:
-    """Recursively unwrap JASP QML `{value, types}` / `{value, optionKey}` envelopes."""
-    if isinstance(val, dict):
-        if "value" in val and set(val.keys()).issubset({"value", "types", "optionKey", "scale"}):
-            return unwrap_qml(val["value"])
-        return {k: unwrap_qml(v) for k, v in val.items()}
-    if isinstance(val, list):
-        return [unwrap_qml(v) for v in val]
-    return val
-
-
-def coerce_single_str(val: Any) -> str:
-    val = unwrap_qml(val)
-    if val is None:
-        return ""
-    if isinstance(val, list):
-        for item in val:
-            s = coerce_single_str(item)
-            if s:
-                return s
-        return ""
-    return str(val).strip()
-
-
-def coerce_str_list(val: Any) -> list[str]:
-    val = unwrap_qml(val)
-    if val is None or val == "":
-        return []
-    if isinstance(val, str):
-        return [val] if val.strip() else []
-    if isinstance(val, list):
-        out: list[str] = []
-        for item in val:
-            s = coerce_single_str(item)
-            if s:
-                out.append(s)
-        return out
-    return [str(val)]
-
-
-def coerce_float(val: Any, default: float = 0.0) -> float:
-    val = unwrap_qml(val)
-    if val is None or val == "":
-        return default
-    try:
-        v = float(val)
-        return v if math.isfinite(v) else default
-    except (TypeError, ValueError):
-        return default
-
-
-def coerce_int(val: Any, default: int = 0) -> int:
-    val = unwrap_qml(val)
-    if val is None or val == "":
-        return default
-    try:
-        return int(round(float(val)))
-    except (TypeError, ValueError):
-        return default
-
-
-def coerce_ci(val: Any, default: float = 0.95) -> float:
-    v = coerce_float(val, default)
-    if v > 1.0:
-        v = v / 100.0
-    return float(np.clip(v, 0.01, 0.99999))
 
 
 def safe_float(val: Any) -> float | None:
@@ -331,29 +262,27 @@ def col_to_str_list(series: pl.Series) -> list[str | None]:
 # ---------------------------------------------------------------------------
 
 
-class ControlChartRulesMixin(BaseModel):
+class ControlChartRulesMixin(jasp.OptionsModel):
     """Pydantic fields matching `qml/common/ControlChartTests.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    test_set: str = Field(default="jaspDefault", alias="testSet")
-    rule1: bool = Field(default=True, alias="rule1")
-    rule2: bool = Field(default=True, alias="rule2")
-    rule2_value: int = Field(default=7, alias="rule2Value")
-    rule3: bool = Field(default=True, alias="rule3")
-    rule3_value: int = Field(default=7, alias="rule3Value")
-    rule4: bool = Field(default=False, alias="rule4")
-    rule4_value: int = Field(default=14, alias="rule4Value")
-    rule5: bool = Field(default=True, alias="rule5")
-    rule5_value: int = Field(default=2, alias="rule5Value")
-    rule6: bool = Field(default=False, alias="rule6")
-    rule6_value: int = Field(default=4, alias="rule6Value")
-    rule7: bool = Field(default=True, alias="rule7")
-    rule7_value: int = Field(default=15, alias="rule7Value")
-    rule8: bool = Field(default=True, alias="rule8")
-    rule8_value: int = Field(default=8, alias="rule8Value")
-    rule9: bool = Field(default=False, alias="rule9")
-    rule9_value: int = Field(default=5, alias="rule9Value")
+    test_set: jasp.QmlStr = "jaspDefault"
+    rule1: jasp.QmlBool = True
+    rule2: jasp.QmlBool = True
+    rule2_value: jasp.QmlInt = 7
+    rule3: jasp.QmlBool = True
+    rule3_value: jasp.QmlInt = 7
+    rule4: jasp.QmlBool = False
+    rule4_value: jasp.QmlInt = 14
+    rule5: jasp.QmlBool = True
+    rule5_value: jasp.QmlInt = 2
+    rule6: jasp.QmlBool = False
+    rule6_value: jasp.QmlInt = 4
+    rule7: jasp.QmlBool = True
+    rule7_value: jasp.QmlInt = 15
+    rule8: jasp.QmlBool = True
+    rule8_value: jasp.QmlInt = 8
+    rule9: jasp.QmlBool = False
+    rule9_value: jasp.QmlInt = 5
 
 
 # ---------------------------------------------------------------------------

@@ -22,7 +22,7 @@ from typing import Any
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, field_validator
 from scipy import stats
 
 import jasp
@@ -32,11 +32,6 @@ from ._common import (
     ControlChartRulesMixin,
     QcDataError,
     build_control_chart_plot,
-    coerce_ci,
-    coerce_float,
-    coerce_int,
-    coerce_single_str,
-    coerce_str_list,
     col_to_float_array,
     col_to_str_list,
     control_chart_calculations,
@@ -45,7 +40,6 @@ from ._common import (
     qc_labels_in_stage_order,
     safe_float,
     slug,
-    unwrap_qml,
 )
 
 
@@ -638,56 +632,36 @@ def _format_report_metadata_markdown(
 # ===========================================================================
 
 
-class MsaType1GaugeOptions(BaseModel):
+class MsaType1GaugeOptions(jasp.OptionsModel):
     """Pydantic options matching `qml/msaType1Gauge.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    measurement: jasp.QmlVar = ""
+    reference_value: jasp.QmlFloat = 0.0
+    tolerance_range: jasp.QmlFloat = 1.0
+    percent_tolerance_for_cg: jasp.QmlFloat = 20.0
+    study_variance_multiplier: jasp.QmlFloat = 6.0
 
-    measurement: str = Field(default="", alias="measurement")
-    reference_value: float = Field(default=0.0, alias="referenceValue")
-    tolerance_range: float = Field(default=1.0, alias="toleranceRange")
-    percent_tolerance_for_cg: float = Field(default=20.0, alias="percentToleranceForCg")
-    study_variance_multiplier: float = Field(default=6.0, alias="studyVarianceMultiplier")
+    bias_table: jasp.QmlBool = True
+    t_test: jasp.QmlBool = True
+    t_test_ci_level: jasp.QmlCI = 0.95
 
-    bias_table: bool = Field(default=True, alias="biasTable")
-    t_test: bool = Field(default=True, alias="tTest")
-    t_test_ci_level: float = Field(default=0.95, alias="tTestCiLevel")
+    run_chart: jasp.QmlBool = True
+    run_chart_individual_measurement_dots: jasp.QmlBool = True
+    run_chart_tolerance_limit_lines: jasp.QmlBool = True
 
-    run_chart: bool = Field(default=True, alias="runChart")
-    run_chart_individual_measurement_dots: bool = Field(default=True, alias="runChartIndividualMeasurementDots")
-    run_chart_tolerance_limit_lines: bool = Field(default=True, alias="runChartToleranceLimitLines")
+    histogram: jasp.QmlBool = False
+    histogram_bin_boundary_direction: jasp.QmlStr = "left"
+    histogram_bin_width_type: jasp.QmlStr = "sturges"
+    histogram_manual_number_of_bins: jasp.QmlInt = 30
+    histogram_mean_line: jasp.QmlBool = True
+    histogram_mean_ci: jasp.QmlBool = True
+    histogram_mean_ci_level: jasp.QmlCI = 0.95
+    histogram_reference_value_line: jasp.QmlBool = True
 
-    histogram: bool = Field(default=False, alias="histogram")
-    histogram_bin_boundary_direction: str = Field(default="left", alias="histogramBinBoundaryDirection")
-    histogram_bin_width_type: str = Field(default="sturges", alias="histogramBinWidthType")
-    histogram_manual_number_of_bins: int = Field(default=30, alias="histogramManualNumberOfBins")
-    histogram_mean_line: bool = Field(default=True, alias="histogramMeanLine")
-    histogram_mean_ci: bool = Field(default=True, alias="histogramMeanCi")
-    histogram_mean_ci_level: float = Field(default=0.95, alias="histogramMeanCiLevel")
-    histogram_reference_value_line: bool = Field(default=True, alias="histogramReferenceValueLine")
-
-    @model_validator(mode="before")
+    @field_validator("histogram_manual_number_of_bins", mode="after")
     @classmethod
-    def _normalize(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = unwrap_qml(dict(data))
-        if "measurement" in out:
-            out["measurement"] = coerce_single_str(out["measurement"])
-        for k, d in (
-            ("referenceValue", 0.0),
-            ("toleranceRange", 1.0),
-            ("percentToleranceForCg", 20.0),
-            ("studyVarianceMultiplier", 6.0),
-        ):
-            if k in out:
-                out[k] = coerce_float(out[k], d)
-        for k in ("tTestCiLevel", "histogramMeanCiLevel"):
-            if k in out:
-                out[k] = coerce_ci(out[k], 0.95)
-        if "histogramManualNumberOfBins" in out:
-            out["histogramManualNumberOfBins"] = max(3, coerce_int(out["histogramManualNumberOfBins"], 30))
-        return out
+    def _min_bins(cls, v: int) -> int:
+        return max(3, v)
 
 
 @jasp.step(cache="auto")
@@ -1188,102 +1162,75 @@ def msa_type1_gauge(data: jasp.Dataset, opts: MsaType1GaugeOptions) -> jasp.Repo
 class _GaugeRRReportMixin(ControlChartRulesMixin):
     """Shared data, analysis, and report options for Crossed and Nested Gauge R&R."""
 
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    operator_long_format: str = Field(default="", alias="operatorLongFormat")
-    part_long_format: str = Field(default="", alias="partLongFormat")
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    operator_wide_format: str = Field(default="", alias="operatorWideFormat")
-    part_wide_format: str = Field(default="", alias="partWideFormat")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    operator_long_format: jasp.QmlVar = ""
+    part_long_format: jasp.QmlVar = ""
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    operator_wide_format: jasp.QmlVar = ""
+    part_wide_format: jasp.QmlVar = ""
 
-    process_variation_reference: str = Field(default="studySd", alias="processVariationReference")
-    historical_sd_value: float = Field(default=3.0, alias="historicalSdValue")
-    tolerance: bool = Field(default=False, alias="tolerance")
-    tolerance_value: float = Field(default=10.0, alias="toleranceValue")
+    process_variation_reference: jasp.QmlStr = "studySd"
+    historical_sd_value: jasp.QmlFloat = 3.0
+    tolerance: jasp.QmlBool = False
+    tolerance_value: jasp.QmlFloat = 10.0
 
-    anova: bool = Field(default=True, alias="anova")
-    study_variance_multiplier_type: str = Field(default="sd", alias="studyVarianceMultiplierType")
-    study_variance_multiplier_value: float = Field(default=6.0, alias="studyVarianceMultiplierValue")
+    anova: jasp.QmlBool = True
+    study_variance_multiplier_type: jasp.QmlStr = "sd"
+    study_variance_multiplier_value: jasp.QmlFloat = 6.0
 
-    variance_components_graph: bool = Field(default=True, alias="varianceComponentsGraph")
-    r_chart: bool = Field(default=False, alias="rChart")
-    x_bar_chart: bool = Field(default=False, alias="xBarChart")
-    part_measurement_plot: bool = Field(default=False, alias="partMeasurementPlot")
-    part_measurement_plot_all_values: bool = Field(default=False, alias="partMeasurementPlotAllValues")
-    operator_measurement_plot: bool = Field(default=False, alias="operatorMeasurementPlot")
-    traffic_light_chart: bool = Field(default=False, alias="trafficLightChart")
+    variance_components_graph: jasp.QmlBool = True
+    r_chart: jasp.QmlBool = False
+    x_bar_chart: jasp.QmlBool = False
+    part_measurement_plot: jasp.QmlBool = False
+    part_measurement_plot_all_values: jasp.QmlBool = False
+    operator_measurement_plot: jasp.QmlBool = False
+    traffic_light_chart: jasp.QmlBool = False
 
     # Report options
-    report: bool = Field(default=False, alias="report")
-    report_meta_data: bool = Field(default=True, alias="reportMetaData")
-    report_title: bool = Field(default=True, alias="reportTitle")
-    report_title_text: str = Field(default="", alias="reportTitleText")
-    report_part_name: bool = Field(default=True, alias="reportPartName")
-    report_part_name_text: str = Field(default="", alias="reportPartNameText")
-    report_gauge_name: bool = Field(default=True, alias="reportGaugeName")
-    report_gauge_name_text: str = Field(default="", alias="reportGaugeNameText")
-    report_characteristic: bool = Field(default=True, alias="reportCharacteristic")
-    report_characteristic_text: str = Field(default="", alias="reportCharacteristicText")
-    report_gauge_number: bool = Field(default=True, alias="reportGaugeNumber")
-    report_gauge_number_text: str = Field(default="", alias="reportGaugeNumberText")
-    report_tolerance: bool = Field(default=True, alias="reportTolerance")
-    report_tolerance_text: str = Field(default="", alias="reportToleranceText")
-    report_location: bool = Field(default=True, alias="reportLocation")
-    report_location_text: str = Field(default="", alias="reportLocationText")
-    report_performed_by: bool = Field(default=True, alias="reportPerformedBy")
-    report_performed_by_text: str = Field(default="", alias="reportPerformedByText")
-    report_date: bool = Field(default=True, alias="reportDate")
-    report_date_text: str = Field(default="", alias="reportDateText")
+    report: jasp.QmlBool = False
+    report_meta_data: jasp.QmlBool = True
+    report_title: jasp.QmlBool = True
+    report_title_text: jasp.QmlStr = ""
+    report_part_name: jasp.QmlBool = True
+    report_part_name_text: jasp.QmlStr = ""
+    report_gauge_name: jasp.QmlBool = True
+    report_gauge_name_text: jasp.QmlStr = ""
+    report_characteristic: jasp.QmlBool = True
+    report_characteristic_text: jasp.QmlStr = ""
+    report_gauge_number: jasp.QmlBool = True
+    report_gauge_number_text: jasp.QmlStr = ""
+    report_tolerance: jasp.QmlBool = True
+    report_tolerance_text: jasp.QmlStr = ""
+    report_location: jasp.QmlBool = True
+    report_location_text: jasp.QmlStr = ""
+    report_performed_by: jasp.QmlBool = True
+    report_performed_by_text: jasp.QmlStr = ""
+    report_date: jasp.QmlBool = True
+    report_date_text: jasp.QmlStr = ""
 
-    report_gauge_table: bool = Field(default=True, alias="reportGaugeTable")
-    report_variation_components: bool = Field(default=True, alias="reportVariationComponents")
-    report_r_chart_by_operator: bool = Field(default=True, alias="reportRChartByOperator")
-    report_measurements_by_operator_plot: bool = Field(default=True, alias="reportMeasurementsByOperatorPlot")
-    report_average_chart_by_operator: bool = Field(default=True, alias="reportAverageChartByOperator")
-    report_traffic_light_chart: bool = Field(default=True, alias="reportTrafficLightChart")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize_gauge(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = unwrap_qml(dict(data))
-        for k in (
-            "measurementLongFormat",
-            "operatorLongFormat",
-            "partLongFormat",
-            "operatorWideFormat",
-            "partWideFormat",
-        ):
-            if k in out:
-                out[k] = coerce_single_str(out[k])
-        if "measurementsWideFormat" in out:
-            out["measurementsWideFormat"] = coerce_str_list(out["measurementsWideFormat"])
-        for k, d in (
-            ("historicalSdValue", 3.0),
-            ("toleranceValue", 10.0),
-            ("studyVarianceMultiplierValue", 6.0),
-            ("anovaAlphaForInteractionRemoval", 0.05),
-        ):
-            if k in out:
-                out[k] = coerce_float(out[k], d)
-        return out
+    report_gauge_table: jasp.QmlBool = True
+    report_variation_components: jasp.QmlBool = True
+    report_r_chart_by_operator: jasp.QmlBool = True
+    report_measurements_by_operator_plot: jasp.QmlBool = True
+    report_average_chart_by_operator: jasp.QmlBool = True
+    report_traffic_light_chart: jasp.QmlBool = True
 
 
 class MsaGaugeRROptions(_GaugeRRReportMixin):
     """Pydantic options matching `qml/msaGaugeRR.qml`."""
 
-    type3: bool = Field(default=False, alias="type3")
-    anova_model_type: str = Field(default="randomEffect", alias="anovaModelType")
-    anova_alpha_for_interaction_removal: float = Field(default=0.05, alias="anovaAlphaForInteractionRemoval")
+    type3: jasp.QmlBool = False
+    anova_model_type: jasp.QmlStr = "randomEffect"
+    anova_alpha_for_interaction_removal: jasp.QmlFloat = 0.05
 
-    scatter_plot: bool = Field(default=False, alias="scatterPlot")
-    scatter_plot_fit_line: bool = Field(default=False, alias="scatterPlotFitLine")
-    scatter_plot_origin_line: bool = Field(default=False, alias="scatterPlotOriginLine")
-    part_by_operator_measurement_plot: bool = Field(default=False, alias="partByOperatorMeasurementPlot")
+    scatter_plot: jasp.QmlBool = False
+    scatter_plot_fit_line: jasp.QmlBool = False
+    scatter_plot_origin_line: jasp.QmlBool = False
+    part_by_operator_measurement_plot: jasp.QmlBool = False
 
-    report_measurements_by_part_plot: bool = Field(default=True, alias="reportMeasurementsByPartPlot")
-    report_part_by_operator_plot: bool = Field(default=True, alias="reportPartByOperatorPlot")
+    report_measurements_by_part_plot: jasp.QmlBool = True
+    report_part_by_operator_plot: jasp.QmlBool = True
 
 
 @jasp.step(cache="auto")
@@ -2055,7 +2002,7 @@ def msa_gauge_rr(data: jasp.Dataset, opts: MsaGaugeRROptions) -> jasp.Report:
 class MsaGaugeRRNonRepOptions(_GaugeRRReportMixin):
     """Pydantic options matching `qml/msaGaugeRRnonrep.qml`."""
 
-    tolerance_value: float = Field(default=1.0, alias="toleranceValue")
+    tolerance_value: jasp.QmlFloat = 1.0
 
 
 @jasp.step(cache="auto")
@@ -2518,35 +2465,20 @@ def msa_gauge_rr_nonrep(data: jasp.Dataset, opts: MsaGaugeRRNonRepOptions) -> ja
 # ===========================================================================
 
 
-class MsaGaugeLinearityOptions(BaseModel):
+class MsaGaugeLinearityOptions(jasp.OptionsModel):
     """Pydantic options matching `qml/msaGaugeLinearity.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    part: jasp.QmlVar = ""
+    measurement: jasp.QmlVar = ""
+    standard: jasp.QmlVar = ""
 
-    part: str = Field(default="", alias="part")
-    measurement: str = Field(default="", alias="measurement")
-    standard: str = Field(default="", alias="standard")
+    linearity_table: jasp.QmlBool = True
+    bias_table: jasp.QmlBool = True
+    linearity_and_bias_plot: jasp.QmlBool = True
 
-    linearity_table: bool = Field(default=True, alias="linearityTable")
-    bias_table: bool = Field(default=True, alias="biasTable")
-    linearity_and_bias_plot: bool = Field(default=True, alias="linearityAndBiasPlot")
-
-    manual_process_variation: bool = Field(default=False, alias="manualProcessVariation")
-    manual_process_variation_value: float = Field(default=1.0, alias="manualProcessVariationValue")
-    percent_process_variation_plot: bool = Field(default=False, alias="percentProcessVariationPlot")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = unwrap_qml(dict(data))
-        for k in ("part", "measurement", "standard"):
-            if k in out:
-                out[k] = coerce_single_str(out[k])
-        if "manualProcessVariationValue" in out:
-            out["manualProcessVariationValue"] = coerce_float(out["manualProcessVariationValue"], 1.0)
-        return out
+    manual_process_variation: jasp.QmlBool = False
+    manual_process_variation_value: jasp.QmlFloat = 1.0
+    percent_process_variation_plot: jasp.QmlBool = False
 
 
 @jasp.step(cache="auto")
@@ -2983,87 +2915,25 @@ def msa_gauge_linearity(data: jasp.Dataset, opts: MsaGaugeLinearityOptions) -> j
 # ===========================================================================
 
 
-def _extract_qml_types(raw_dict: dict[str, Any], key: str) -> list[str]:
-    """Extract `types` metadata from either `{value, types}` dict or `<key>.types` sibling key."""
-    val = raw_dict.get(key)
-    if isinstance(val, dict) and "types" in val:
-        t = val["types"]
-        if isinstance(t, list):
-            return [str(x) for x in t]
-        if t:
-            return [str(t)]
-    sib = raw_dict.get(f"{key}.types")
-    if isinstance(sib, list):
-        return [str(x) for x in sib]
-    if isinstance(sib, str) and sib:
-        return [sib]
-    return []
-
-
-class MsaAttributeOptions(BaseModel):
+class MsaAttributeOptions(jasp.OptionsModel):
     """Pydantic options matching `qml/msaAttribute.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    operator_long_format: jasp.QmlVar = ""
+    part_long_format: jasp.QmlVar = ""
+    standard_long_format: jasp.QmlVar = ""
 
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    operator_long_format: str = Field(default="", alias="operatorLongFormat")
-    part_long_format: str = Field(default="", alias="partLongFormat")
-    standard_long_format: str = Field(default="", alias="standardLongFormat")
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    operator_wide_format: jasp.QmlVar = ""
+    part_wide_format: jasp.QmlVar = ""
+    standard_wide_format: jasp.QmlVar = ""
 
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    operator_wide_format: str = Field(default="", alias="operatorWideFormat")
-    part_wide_format: str = Field(default="", alias="partWideFormat")
-    standard_wide_format: str = Field(default="", alias="standardWideFormat")
-
-    positive_reference: str = Field(default="", alias="positiveReference")
-    positive_reference_category: str = Field(default="accept", alias="positiveReferenceCategory")
-    cohens_kappa: bool = Field(default=False, alias="cohensKappa")
-    fleiss_kappa: bool = Field(default=False, alias="fleissKappa")
-    kendalls_tau: bool = Field(default=False, alias="kendallsTau")
-
-    # Internal type metadata captured before QML unwrapping
-    measurement_long_types: list[str] = Field(default_factory=list)
-    measurements_wide_types: list[str] = Field(default_factory=list)
-    standard_long_types: list[str] = Field(default_factory=list)
-    standard_wide_types: list[str] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        raw = dict(data)
-        m_long_t = _extract_qml_types(raw, "measurementLongFormat")
-        m_wide_t = _extract_qml_types(raw, "measurementsWideFormat")
-        s_long_t = _extract_qml_types(raw, "standardLongFormat")
-        s_wide_t = _extract_qml_types(raw, "standardWideFormat")
-
-        out = unwrap_qml(raw)
-        for k in (
-            "measurementLongFormat",
-            "operatorLongFormat",
-            "partLongFormat",
-            "standardLongFormat",
-            "operatorWideFormat",
-            "partWideFormat",
-            "standardWideFormat",
-            "positiveReference",
-        ):
-            if k in out:
-                out[k] = coerce_single_str(out[k])
-        if "measurementsWideFormat" in out:
-            out["measurementsWideFormat"] = coerce_str_list(out["measurementsWideFormat"])
-
-        if m_long_t:
-            out["measurement_long_types"] = m_long_t
-        if m_wide_t:
-            out["measurements_wide_types"] = m_wide_t
-        if s_long_t:
-            out["standard_long_types"] = s_long_t
-        if s_wide_t:
-            out["standard_wide_types"] = s_wide_t
-        return out
+    positive_reference: jasp.QmlStr = ""
+    positive_reference_category: jasp.QmlStr = "accept"
+    cohens_kappa: jasp.QmlBool = False
+    fleiss_kappa: jasp.QmlBool = False
+    kendalls_tau: jasp.QmlBool = False
 
 
 def _aaa_ci_single(m: int, n: int) -> tuple[float | None, float | None]:
@@ -3575,15 +3445,15 @@ def msa_attribute(data: jasp.Dataset, opts: MsaAttributeOptions) -> jasp.Report:
         part_col = opts.part_wide_format
         op_col = opts.operator_wide_format
         std_col = opts.standard_wide_format
-        meas_types_opt = list(opts.measurements_wide_types)
-        std_types_opt = list(opts.standard_wide_types)
+        meas_types_opt = opts.qml_types_for("measurements_wide_format")
+        std_types_opt = opts.qml_types_for("standard_wide_format")
     else:
         meas_cols = [opts.measurement_long_format] if opts.measurement_long_format else []
         part_col = opts.part_long_format
         op_col = opts.operator_long_format
         std_col = opts.standard_long_format
-        meas_types_opt = list(opts.measurement_long_types)
-        std_types_opt = list(opts.standard_long_types)
+        meas_types_opt = opts.qml_types_for("measurement_long_format")
+        std_types_opt = opts.qml_types_for("standard_long_format")
 
     ready = bool(meas_cols) and bool(op_col) and bool(part_col)
     if not ready:
@@ -4113,47 +3983,29 @@ def _test_retest_d2(n: int) -> float:
     return 1.12838
 
 
-class MsaTestRetestOptions(BaseModel):
+class MsaTestRetestOptions(jasp.OptionsModel):
     """Pydantic options matching `qml/msaTestRetest.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    part_long_format: jasp.QmlVar = ""
+    operator: jasp.QmlVar = ""
 
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    part_long_format: str = Field(default="", alias="partLongFormat")
-    operator: str = Field(default="", alias="operator")
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    part_wide_format: jasp.QmlVar = ""
 
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    part_wide_format: str = Field(default="", alias="partWideFormat")
+    manual_process_sd: jasp.QmlBool = False
+    manual_process_sd_value: jasp.QmlFloat = 1.0
+    tolerance: jasp.QmlBool = False
+    tolerance_value: jasp.QmlFloat = 1.0
+    repeatability_and_reproducibility_table: jasp.QmlBool = True
 
-    manual_process_sd: bool = Field(default=False, alias="manualProcessSd")
-    manual_process_sd_value: float = Field(default=1.0, alias="manualProcessSdValue")
-    tolerance: bool = Field(default=False, alias="tolerance")
-    tolerance_value: float = Field(default=1.0, alias="toleranceValue")
-    repeatability_and_reproducibility_table: bool = Field(default=True, alias="repeatabilityAndReproducibilityTable")
-
-    run_chart_part: bool = Field(default=False, alias="runChartPart")
-    scatter_plot_measurement: bool = Field(default=True, alias="scatterPlotMeasurement")
-    scatter_plot_measurement_fit_line: bool = Field(default=True, alias="scatterPlotMeasurementFitLine")
-    scatter_plot_measurement_all_values: bool = Field(default=False, alias="scatterPlotMeasurementAllValues")
-    r_chart: bool = Field(default=False, alias="rChart")
-    traffic_light_chart: bool = Field(default=False, alias="trafficLightChart")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = unwrap_qml(dict(data))
-        for k in ("measurementLongFormat", "partLongFormat", "operator", "partWideFormat"):
-            if k in out:
-                out[k] = coerce_single_str(out[k])
-        if "measurementsWideFormat" in out:
-            out["measurementsWideFormat"] = coerce_str_list(out["measurementsWideFormat"])
-        for k, d in (("manualProcessSdValue", 1.0), ("toleranceValue", 1.0)):
-            if k in out:
-                out[k] = coerce_float(out[k], d)
-        return out
+    run_chart_part: jasp.QmlBool = False
+    scatter_plot_measurement: jasp.QmlBool = True
+    scatter_plot_measurement_fit_line: jasp.QmlBool = True
+    scatter_plot_measurement_all_values: jasp.QmlBool = False
+    r_chart: jasp.QmlBool = False
+    traffic_light_chart: jasp.QmlBool = False
 
 
 @jasp.step(cache="auto")
@@ -4563,55 +4415,39 @@ def msa_test_retest(data: jasp.Dataset, opts: MsaTestRetestOptions) -> jasp.Repo
 # ===========================================================================
 
 
-class ProbabilityOfDetectionOptions(BaseModel):
+class ProbabilityOfDetectionOptions(jasp.OptionsModel):
     """Pydantic options matching `qml/probabilityOfDetection.qml`."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    outcome: jasp.QmlVars = Field(default_factory=list)
+    covariate: jasp.QmlVar = ""
 
-    outcome: list[str] = Field(default_factory=list, alias="outcome")
-    covariate: str = Field(default="", alias="covariate")
+    model_fit_table: jasp.QmlBool = False
 
-    model_fit_table: bool = Field(default=False, alias="modelFitTable")
+    detection_plot_data_display: jasp.QmlBool = True
+    detection_plot_data_display_type: jasp.QmlStr = "rug"
+    detection_plot_data_display_type_points_jitter: jasp.QmlBool = True
+    detection_plot_density_display: jasp.QmlBool = True
+    detection_plot_ci: jasp.QmlBool = False
+    detection_plot_ci_level: jasp.QmlCI = 0.95
+    x_axis_ticks_type: jasp.QmlStr = "dataBased"
+    logarithmic_x_axis: jasp.QmlBool = False
+    logarithmic_y_axis: jasp.QmlBool = False
 
-    detection_plot_data_display: bool = Field(default=True, alias="detectionPlotDataDisplay")
-    detection_plot_data_display_type: str = Field(default="rug", alias="detectionPlotDataDisplayType")
-    detection_plot_data_display_type_points_jitter: bool = Field(
-        default=True, alias="detectionPlotDataDisplayTypePointsJitter"
-    )
-    detection_plot_density_display: bool = Field(default=True, alias="detectionPlotDensityDisplay")
-    detection_plot_ci: bool = Field(default=False, alias="detectionPlotCi")
-    detection_plot_ci_level: float = Field(default=0.95, alias="detectionPlotCiLevel")
-    x_axis_ticks_type: str = Field(default="dataBased", alias="xAxisTicksType")
-    logarithmic_x_axis: bool = Field(default=False, alias="logarithmicXAxis")
-    logarithmic_y_axis: bool = Field(default=False, alias="logarithmicYAxis")
-
-    horizontal_asymptotes: list[dict[str, Any]] = Field(default_factory=list, alias="horizontalAsymptotes")
-    vertical_asymptotes: list[dict[str, Any]] = Field(default_factory=list, alias="verticalAsymptotes")
+    horizontal_asymptotes: list[dict[str, Any]] = Field(default_factory=list)
+    vertical_asymptotes: list[dict[str, Any]] = Field(default_factory=list)
     # Nested rowComponent control names (included for 0 jasp-check warnings)
-    horizontal_asymptote_name: str = Field(default="", alias="horizontalAsymptoteName")
-    horizontal_asymptote_value: float = Field(default=0.5, alias="horizontalAsymptoteValue")
-    vertical_asymptote_name: str = Field(default="", alias="verticallAsymptoteName")
-    vertical_asymptote_value: float = Field(default=0.5, alias="verticalAsymptoteValue")
+    horizontal_asymptote_name: jasp.QmlStr = ""
+    horizontal_asymptote_value: jasp.QmlFloat = 0.5
+    vertical_asymptote_name: jasp.QmlStr = Field(default="", alias="verticallAsymptoteName")
+    vertical_asymptote_value: jasp.QmlFloat = 0.5
 
-    link_function: str = Field(default="logit", alias="linkFunction")
-    log_transformed_covariate: bool = Field(default=False, alias="logTransformedCovariate")
+    link_function: jasp.QmlStr = "logit"
+    log_transformed_covariate: jasp.QmlBool = False
 
-    @model_validator(mode="before")
+    @field_validator("horizontal_asymptotes", "vertical_asymptotes", mode="before")
     @classmethod
-    def _normalize(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = unwrap_qml(dict(data))
-        if "outcome" in out:
-            out["outcome"] = coerce_str_list(out["outcome"])
-        if "covariate" in out:
-            out["covariate"] = coerce_single_str(out["covariate"])
-        if "detectionPlotCiLevel" in out:
-            out["detectionPlotCiLevel"] = coerce_ci(out["detectionPlotCiLevel"], 0.95)
-        for k in ("horizontalAsymptotes", "verticalAsymptotes"):
-            if k in out and out[k] is None:
-                out[k] = []
-        return out
+    def _none_to_empty(cls, v: Any) -> Any:
+        return [] if v is None else v
 
 
 def _pod_link_funcs(link: str) -> tuple[Any, Any, Any]:
@@ -5151,7 +4987,7 @@ def probability_of_detection(data: jasp.Dataset, opts: ProbabilityOfDetectionOpt
         if not isinstance(item, dict):
             continue
         lbl = str(item.get("horizontalAsymptoteName") or f"Asymptote {idx_h + 1}")
-        y_a = coerce_float(item.get("horizontalAsymptoteValue"), 0.5)
+        y_a = jasp.qml.coerce_float(item.get("horizontalAsymptoteValue"), 0.5)
         x_a = _pod_x_for_prob(fit, y_a, opts.link_function)
         h_asymps.append((lbl, y_a, x_a))
 
@@ -5164,7 +5000,7 @@ def probability_of_detection(data: jasp.Dataset, opts: ProbabilityOfDetectionOpt
             or item.get("verticalAsymptoteName")
             or f"Asymptote {idx_v + 1}"
         )
-        x_a = coerce_float(item.get("verticalAsymptoteValue"), 0.5)
+        x_a = jasp.qml.coerce_float(item.get("verticalAsymptoteValue"), 0.5)
         y_a = _pod_prob_for_x(fit, x_a, opts.link_function)
         v_asymps.append((lbl, x_a, y_a))
 

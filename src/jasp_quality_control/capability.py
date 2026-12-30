@@ -26,11 +26,6 @@ from ._common import (
     build_control_chart_plot,
     col_to_float_array,
     col_to_str_list,
-    coerce_ci,
-    coerce_float,
-    coerce_int,
-    coerce_single_str,
-    coerce_str_list,
     control_chart_calculations,
     control_chart_label_value,
     d2_const,
@@ -48,7 +43,6 @@ from ._common import (
     safe_float,
     sd_xbar,
     slug,
-    unwrap_qml,
 )
 
 
@@ -135,169 +129,138 @@ class ProcessCapabilityStudiesOptions(ControlChartRulesMixin):
     """Typed options matching `processCapabilityStudies.qml` + `common/ControlChartTests.qml`."""
 
     # Data format & variable assignments
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    subgroup: str = Field(default="", alias="subgroup")
-    stages_long_format: str = Field(default="", alias="stagesLongFormat")
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    axis_labels: str = Field(default="", alias="axisLabels")
-    stages_wide_format: str = Field(default="", alias="stagesWideFormat")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    subgroup: jasp.QmlVar = ""
+    stages_long_format: jasp.QmlVar = ""
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    axis_labels: jasp.QmlVar = ""
+    stages_wide_format: jasp.QmlVar = ""
 
     # Subgroup configuration
-    subgroup_size_type: str = Field(default="manual", alias="subgroupSizeType")
-    manual_subgroup_size_value: int = Field(default=5, alias="manualSubgroupSizeValue")
-    grouping_variable_method: str = Field(default="newLabel", alias="groupingVariableMethod")
-    subgroup_size_unequal: str = Field(default="actualSizes", alias="subgroupSizeUnequal")
-    fixed_subgroup_size_value: int = Field(default=5, alias="fixedSubgroupSizeValue")
+    subgroup_size_type: jasp.QmlStr = "manual"
+    manual_subgroup_size_value: jasp.QmlInt = 5
+    grouping_variable_method: jasp.QmlStr = "newLabel"
+    subgroup_size_unequal: jasp.QmlStr = "actualSizes"
+    fixed_subgroup_size_value: jasp.QmlInt = 5
 
     # Data transformation
-    data_transformation: str = Field(default="none", alias="dataTransformation")
-    data_transformation_shift: float = Field(default=0.0, alias="dataTransformationShift")
-    data_transformation_lambda: float = Field(default=0.0, alias="dataTransformationLambda")
-    data_transformation_method: str = Field(default="loglik", alias="dataTransformationMethod")
-    data_transformation_continuity_adjustment: bool = Field(
-        default=False, alias="dataTransformationContinuityAdjustment"
-    )
+    data_transformation: jasp.QmlStr = "none"
+    data_transformation_shift: jasp.QmlFloat = 0.0
+    data_transformation_lambda: jasp.QmlFloat = 0.0
+    data_transformation_method: jasp.QmlStr = "loglik"
+    data_transformation_continuity_adjustment: jasp.QmlBool = False
 
     # Distribution & capability study type
-    capability_study_type: str = Field(default="normalCapabilityAnalysis", alias="capabilityStudyType")
-    normal_capability_analysis: bool = Field(default=True, alias="normalCapabilityAnalysis")
-    non_normal_capability_analysis: bool = Field(default=False, alias="nonNormalCapabilityAnalysis")
-    historical_mean: bool = Field(default=False, alias="historicalMean")
-    historical_mean_value: float = Field(default=0.0, alias="historicalMeanValue")
-    historical_std_dev: bool = Field(default=False, alias="historicalStdDev")
-    historical_std_dev_value: float = Field(default=1.0, alias="historicalStdDevValue")
+    capability_study_type: jasp.QmlStr = "normalCapabilityAnalysis"
+    normal_capability_analysis: jasp.QmlBool = True
+    non_normal_capability_analysis: jasp.QmlBool = False
+    historical_mean: jasp.QmlBool = False
+    historical_mean_value: jasp.QmlFloat = 0.0
+    historical_std_dev: jasp.QmlBool = False
+    historical_std_dev_value: jasp.QmlFloat = 1.0
 
-    non_normal_distribution: str = Field(default="weibull", alias="nonNormalDistribution")
-    historical_shape: bool = Field(default=False, alias="historicalShape")
-    historical_shape_value: float = Field(default=1.0, alias="historicalShapeValue")
-    historical_location: bool = Field(default=False, alias="historicalLocation")
-    historical_location_value: float = Field(default=1.0, alias="historicalLocationValue")
-    historical_scale: bool = Field(default=False, alias="historicalScale")
-    historical_scale_value: float = Field(default=1.0, alias="historicalScaleValue")
-    historical_log_mean: bool = Field(default=False, alias="historicalLogMean")
-    historical_log_mean_value: float = Field(default=1.0, alias="historicalLogMeanValue")
-    historical_log_std_dev: bool = Field(default=False, alias="historicalLogStdDev")
-    historical_log_std_dev_value: float = Field(default=1.0, alias="historicalLogStdDevValue")
-    historical_threshold: bool = Field(default=False, alias="historicalThreshold")
-    historical_threshold_value: float = Field(default=1.0, alias="historicalThresholdValue")
-    non_normal_method: str = Field(default="percentile", alias="nonNormalMethod")
+    non_normal_distribution: jasp.QmlStr = "weibull"
+    historical_shape: jasp.QmlBool = False
+    historical_shape_value: jasp.QmlFloat = 1.0
+    historical_location: jasp.QmlBool = False
+    historical_location_value: jasp.QmlFloat = 1.0
+    historical_scale: jasp.QmlBool = False
+    historical_scale_value: jasp.QmlFloat = 1.0
+    historical_log_mean: jasp.QmlBool = False
+    historical_log_mean_value: jasp.QmlFloat = 1.0
+    historical_log_std_dev: jasp.QmlBool = False
+    historical_log_std_dev_value: jasp.QmlFloat = 1.0
+    historical_threshold: jasp.QmlBool = False
+    historical_threshold_value: jasp.QmlFloat = 1.0
+    non_normal_method: jasp.QmlStr = "percentile"
 
     # Specification limits
-    lower_specification_limit: bool = Field(default=False, alias="lowerSpecificationLimit")
-    lower_specification_limit_value: float = Field(default=-1.0, alias="lowerSpecificationLimitValue")
-    lower_specification_limit_boundary: bool = Field(default=False, alias="lowerSpecificationLimitBoundary")
-    target: bool = Field(default=False, alias="target")
-    target_value: float = Field(default=0.0, alias="targetValue")
-    upper_specification_limit: bool = Field(default=False, alias="upperSpecificationLimit")
-    upper_specification_limit_value: float = Field(default=1.0, alias="upperSpecificationLimitValue")
-    upper_specification_limit_boundary: bool = Field(default=False, alias="upperSpecificationLimitBoundary")
+    lower_specification_limit: jasp.QmlBool = False
+    lower_specification_limit_value: jasp.QmlFloat = -1.0
+    lower_specification_limit_boundary: jasp.QmlBool = False
+    target: jasp.QmlBool = False
+    target_value: jasp.QmlFloat = 0.0
+    upper_specification_limit: jasp.QmlBool = False
+    upper_specification_limit_value: jasp.QmlFloat = 1.0
+    upper_specification_limit_boundary: jasp.QmlBool = False
 
     # Process capability plots & tables
-    process_capability_plot: bool = Field(default=True, alias="processCapabilityPlot")
-    process_capability_plot_bin_number: int = Field(default=10, alias="processCapabilityPlotBinNumber")
-    process_capability_plot_distributions: bool = Field(default=True, alias="processCapabilityPlotDistributions")
-    process_capability_plot_specification_limits: bool = Field(
-        default=True, alias="processCapabilityPlotSpecificationLimits"
-    )
-    process_capability_plot_x_axis_modification: str = Field(
-        default="none", alias="processCapabilityPlotXAxisModification"
-    )
-    process_capability_table: bool = Field(default=True, alias="processCapabilityTable")
-    process_capability_table_ci: bool = Field(default=True, alias="processCapabilityTableCi")
-    process_capability_table_ci_level: float = Field(default=0.90, alias="processCapabilityTableCiLevel")
-    process_capability_table_z: bool = Field(default=False, alias="processCapabilityTableZ")
-    process_capability_table_z_bench: bool = Field(default=False, alias="processCapabilityTableZBench")
+    process_capability_plot: jasp.QmlBool = True
+    process_capability_plot_bin_number: jasp.QmlInt = 10
+    process_capability_plot_distributions: jasp.QmlBool = True
+    process_capability_plot_specification_limits: jasp.QmlBool = True
+    process_capability_plot_x_axis_modification: jasp.QmlStr = "none"
+    process_capability_table: jasp.QmlBool = True
+    process_capability_table_ci: jasp.QmlBool = True
+    process_capability_table_ci_level: jasp.QmlCI = 0.90
+    process_capability_table_z: jasp.QmlBool = False
+    process_capability_table_z_bench: jasp.QmlBool = False
 
     # Control charts
-    control_chart: bool = Field(default=True, alias="controlChart")
-    control_chart_type: str = Field(default="xBarS", alias="controlChartType")
-    xbar_moving_range_length: int = Field(default=2, alias="xBarMovingRangeLength")
-    xmr_chart_moving_range_length: int = Field(default=2, alias="xmrChartMovingRangeLength")
-    xmr_chart_specification_limits: bool = Field(default=False, alias="xmrChartSpecificationLimits")
+    control_chart: jasp.QmlBool = True
+    control_chart_type: jasp.QmlStr = "xBarS"
+    xbar_moving_range_length: jasp.QmlInt = Field(default=2, alias="xBarMovingRangeLength")
+    xmr_chart_moving_range_length: jasp.QmlInt = 2
+    xmr_chart_specification_limits: jasp.QmlBool = False
 
     # Distribution & probability plots
-    histogram: bool = Field(default=True, alias="histogram")
-    histogram_density_line: bool = Field(default=True, alias="histogramDensityLine")
-    histogram_bin_number: int = Field(default=10, alias="histogramBinNumber")
-    histogram_bin_boundary_direction: str = Field(default="left", alias="histogramBinBoundaryDirection")
-    probability_plot: bool = Field(default=True, alias="probabilityPlot")
-    probability_plot_grid_lines: bool = Field(default=False, alias="probabilityPlotGridLines")
-    probability_plot_rank_method: str = Field(default="bernard", alias="probabilityPlotRankMethod")
-    null_distribution: str = Field(default="normal", alias="nullDistribution")
+    histogram: jasp.QmlBool = True
+    histogram_density_line: jasp.QmlBool = True
+    histogram_bin_number: jasp.QmlInt = 10
+    histogram_bin_boundary_direction: jasp.QmlStr = "left"
+    probability_plot: jasp.QmlBool = True
+    probability_plot_grid_lines: jasp.QmlBool = False
+    probability_plot_rank_method: jasp.QmlStr = "bernard"
+    null_distribution: jasp.QmlStr = "normal"
 
     # Advanced SD estimation & control limits
-    control_chart_sd_estimation_method_group_size: str = Field(
-        default="largerThanOne", alias="controlChartSdEstimationMethodGroupSize"
-    )
-    control_chart_sd_estimation_method_group_size_larger_than_one: str = Field(
-        default="sBar", alias="controlChartSdEstimationMethodGroupSizeLargerThanOne"
-    )
-    control_chart_sd_estimation_method_group_size_equal_one: str = Field(
-        default="meanMovingRange", alias="controlChartSdEstimationMethodGroupSizeEqualOne"
-    )
-    control_chart_sd_estimation_method_mean_moving_range_length: int = Field(
-        default=2, alias="controlChartSdEstimationMethodMeanMovingRangeLength"
-    )
-    control_chart_sd_unbiasing_constant: bool = Field(default=True, alias="controlChartSdUnbiasingConstant")
-    control_limits_number_of_sigmas: float = Field(default=3.0, alias="controlLimitsNumberOfSigmas")
+    control_chart_sd_estimation_method_group_size: jasp.QmlStr = "largerThanOne"
+    control_chart_sd_estimation_method_group_size_larger_than_one: jasp.QmlStr = "sBar"
+    control_chart_sd_estimation_method_group_size_equal_one: jasp.QmlStr = "meanMovingRange"
+    control_chart_sd_estimation_method_mean_moving_range_length: jasp.QmlInt = 2
+    control_chart_sd_unbiasing_constant: jasp.QmlBool = True
+    control_limits_number_of_sigmas: jasp.QmlFloat = 3.0
 
     # Process capability report
-    report: bool = Field(default=False, alias="report")
-    report_meta_data: bool = Field(default=True, alias="reportMetaData")
-    report_title: bool = Field(default=True, alias="reportTitle")
-    report_title_text: str = Field(default="", alias="reportTitleText")
-    report_location: bool = Field(default=True, alias="reportLocation")
-    report_location_text: str = Field(default="", alias="reportLocationText")
-    report_line: bool = Field(default=True, alias="reportLine")
-    report_line_text: str = Field(default="", alias="reportLineText")
-    report_machine: bool = Field(default=True, alias="reportMachine")
-    report_machine_text: str = Field(default="", alias="reportMachineText")
-    report_variable: bool = Field(default=True, alias="reportVariable")
-    report_variable_text: str = Field(default="", alias="reportVariableText")
-    report_process: bool = Field(default=True, alias="reportProcess")
-    report_process_text: str = Field(default="", alias="reportProcessText")
-    report_date: bool = Field(default=True, alias="reportDate")
-    report_date_text: str = Field(default="", alias="reportDateText")
-    report_reported_by: bool = Field(default=True, alias="reportReportedBy")
-    report_reported_by_text: str = Field(default="", alias="reportReportedByText")
-    report_conclusion: bool = Field(default=True, alias="reportConclusion")
-    report_conclusion_text: str = Field(default="", alias="reportConclusionText")
-    report_process_stability: bool = Field(default=True, alias="reportProcessStability")
-    report_process_capability_plot: bool = Field(default=True, alias="reportProcessCapabilityPlot")
-    report_probability_plot: bool = Field(default=True, alias="reportProbabilityPlot")
-    report_process_capability_tables: bool = Field(default=True, alias="reportProcessCapabilityTables")
+    report: jasp.QmlBool = False
+    report_meta_data: jasp.QmlBool = True
+    report_title: jasp.QmlBool = True
+    report_title_text: jasp.QmlStr = ""
+    report_location: jasp.QmlBool = True
+    report_location_text: jasp.QmlStr = ""
+    report_line: jasp.QmlBool = True
+    report_line_text: jasp.QmlStr = ""
+    report_machine: jasp.QmlBool = True
+    report_machine_text: jasp.QmlStr = ""
+    report_variable: jasp.QmlBool = True
+    report_variable_text: jasp.QmlStr = ""
+    report_process: jasp.QmlBool = True
+    report_process_text: jasp.QmlStr = ""
+    report_date: jasp.QmlBool = True
+    report_date_text: jasp.QmlStr = ""
+    report_reported_by: jasp.QmlBool = True
+    report_reported_by_text: jasp.QmlStr = ""
+    report_conclusion: jasp.QmlBool = True
+    report_conclusion_text: jasp.QmlStr = ""
+    report_process_stability: jasp.QmlBool = True
+    report_process_capability_plot: jasp.QmlBool = True
+    report_probability_plot: jasp.QmlBool = True
+    report_process_capability_tables: jasp.QmlBool = True
 
     @model_validator(mode="before")
     @classmethod
-    def _unwrap_all_qml(cls, data: Any) -> Any:
+    def _sync_study_type(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = {k: unwrap_qml(v) for k, v in data.items()}
         # Sync radio-button booleans if capabilityStudyType was not explicitly set
-        has_type = "capabilityStudyType" in out or "capability_study_type" in out
+        has_type = "capabilityStudyType" in data or "capability_study_type" in data
         if not has_type and (
-            out.get("nonNormalCapabilityAnalysis") is True or out.get("non_normal_capability_analysis") is True
+            data.get("nonNormalCapabilityAnalysis") is True
+            or data.get("non_normal_capability_analysis") is True
         ):
-            out["capabilityStudyType"] = "nonNormalCapabilityAnalysis"
-        return out
-
-    @field_validator(
-        "measurement_long_format",
-        "subgroup",
-        "stages_long_format",
-        "axis_labels",
-        "stages_wide_format",
-        mode="before",
-    )
-    @classmethod
-    def _val_single_var(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("measurements_wide_format", mode="before")
-    @classmethod
-    def _val_var_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
+            return {**data, "capabilityStudyType": "nonNormalCapabilityAnalysis"}
+        return data
 
     @field_validator(
         "manual_subgroup_size_value",
@@ -307,45 +270,17 @@ class ProcessCapabilityStudiesOptions(ControlChartRulesMixin):
         "xmr_chart_moving_range_length",
         "histogram_bin_number",
         "control_chart_sd_estimation_method_mean_moving_range_length",
-        mode="before",
+        mode="after",
     )
     @classmethod
-    def _val_int_fields(cls, v: Any) -> int:
-        return max(1, coerce_int(v, 1))
+    def _clamp_pos_int(cls, v: int) -> int:
+        return max(1, v)
 
-    @field_validator("process_capability_table_ci_level", mode="before")
+    @field_validator("non_normal_method", mode="after")
     @classmethod
-    def _val_ci_level(cls, v: Any) -> float:
-        return coerce_ci(v, 0.90)
-
-    @field_validator("non_normal_method", mode="before")
-    @classmethod
-    def _val_non_normal_method(cls, v: Any) -> str:
-        s = coerce_single_str(v) or "percentile"
-        if s == "zScore":
-            return "nonConformance"
-        return s
-
-    @field_validator(
-        "data_transformation_shift",
-        "data_transformation_lambda",
-        "historical_mean_value",
-        "historical_std_dev_value",
-        "historical_shape_value",
-        "historical_location_value",
-        "historical_scale_value",
-        "historical_log_mean_value",
-        "historical_log_std_dev_value",
-        "historical_threshold_value",
-        "lower_specification_limit_value",
-        "target_value",
-        "upper_specification_limit_value",
-        "control_limits_number_of_sigmas",
-        mode="before",
-    )
-    @classmethod
-    def _val_float_fields(cls, v: Any) -> float:
-        return coerce_float(v, 0.0)
+    def _normalize_non_normal_method(cls, v: str) -> str:
+        s = v.strip() or "percentile"
+        return "nonConformance" if s == "zScore" else s
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import Field
 from scipy import stats
 
 import jasp
@@ -30,10 +30,6 @@ from ._common import (
     _temporal_index_axis,
     append_unit_to_title,
     build_control_chart_plot,
-    coerce_float,
-    coerce_int,
-    coerce_single_str,
-    coerce_str_list,
     col_to_float_array,
     col_to_str_list,
     control_chart_calculations,
@@ -58,31 +54,29 @@ from ._common import (
 # ---------------------------------------------------------------------------
 
 
-class _StandardReportMixin(BaseModel):
+class _StandardReportMixin(jasp.OptionsModel):
     """Report metadata fields shared by Subgroups, Individuals, Time-Weighted, and Rare-Event QMLs."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    report: bool = Field(default=False, alias="report")
-    report_meta_data: bool = Field(default=True, alias="reportMetaData")
-    report_title: bool = Field(default=True, alias="reportTitle")
-    report_title_text: str = Field(default="", alias="reportTitleText")
-    report_chart_name: bool = Field(default=True, alias="reportChartName")
-    report_chart_name_text: str = Field(default="", alias="reportChartNameText")
-    report_subtitle: bool = Field(default=True, alias="reportSubtitle")
-    report_subtitle_text: str = Field(default="", alias="reportSubtitleText")
-    report_measurement_name: bool = Field(default=True, alias="reportMeasurementName")
-    report_measurement_name_text: str = Field(default="", alias="reportMeasurementNameText")
-    report_footnote: bool = Field(default=True, alias="reportFootnote")
-    report_footnote_text: str = Field(default="", alias="reportFootnoteText")
-    report_location: bool = Field(default=True, alias="reportLocation")
-    report_location_text: str = Field(default="", alias="reportLocationText")
-    report_date: bool = Field(default=True, alias="reportDate")
-    report_date_text: str = Field(default="", alias="reportDateText")
-    report_performed_by: bool = Field(default=True, alias="reportPerformedBy")
-    report_performed_by_text: str = Field(default="", alias="reportPerformedByText")
-    report_print_date: bool = Field(default=True, alias="reportPrintDate")
-    report_print_date_text: str = Field(default="", alias="reportPrintDateText")
+    report: jasp.QmlBool = False
+    report_meta_data: jasp.QmlBool = True
+    report_title: jasp.QmlBool = True
+    report_title_text: jasp.QmlStr = ""
+    report_chart_name: jasp.QmlBool = True
+    report_chart_name_text: jasp.QmlStr = ""
+    report_subtitle: jasp.QmlBool = True
+    report_subtitle_text: jasp.QmlStr = ""
+    report_measurement_name: jasp.QmlBool = True
+    report_measurement_name_text: jasp.QmlStr = ""
+    report_footnote: jasp.QmlBool = True
+    report_footnote_text: jasp.QmlStr = ""
+    report_location: jasp.QmlBool = True
+    report_location_text: jasp.QmlStr = ""
+    report_date: jasp.QmlBool = True
+    report_date_text: jasp.QmlStr = ""
+    report_performed_by: jasp.QmlBool = True
+    report_performed_by_text: jasp.QmlStr = ""
+    report_print_date: jasp.QmlBool = True
+    report_print_date_text: jasp.QmlStr = ""
 
 
 def _build_standard_report_metadata_rows(opts: _StandardReportMixin) -> list[dict[str, Any]]:
@@ -420,64 +414,31 @@ def _build_autocorrelation_plot(acf_res: dict[str, Any], *, width: int = 580, he
 
 
 class VariablesChartsSubgroupsOptions(ControlChartRulesMixin, _StandardReportMixin):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    subgroup: jasp.QmlVar = ""
+    stages_long_format: jasp.QmlVar = ""
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    axis_labels: jasp.QmlVar = ""
+    stages_wide_format: jasp.QmlVar = ""
 
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    subgroup: str = Field(default="", alias="subgroup")
-    stages_long_format: str = Field(default="", alias="stagesLongFormat")
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    axis_labels: str = Field(default="", alias="axisLabels")
-    stages_wide_format: str = Field(default="", alias="stagesWideFormat")
+    subgroup_size_type: jasp.QmlStr = "manual"
+    manual_subgroup_size_value: jasp.QmlFloat = 5.0
+    grouping_variable_method: jasp.QmlStr = "newLabel"
 
-    subgroup_size_type: str = Field(default="manual", alias="subgroupSizeType")
-    manual_subgroup_size_value: float = Field(default=5.0, alias="manualSubgroupSizeValue")
-    grouping_variable_method: str = Field(default="newLabel", alias="groupingVariableMethod")
+    subgroup_size_unequal: jasp.QmlStr = "actualSizes"
+    fixed_subgroup_size_value: jasp.QmlInt = 5
 
-    subgroup_size_unequal: str = Field(default="actualSizes", alias="subgroupSizeUnequal")
-    fixed_subgroup_size_value: int = Field(default=5, alias="fixedSubgroupSizeValue")
+    chart_type: jasp.QmlStr = "xBarAndS"
+    warning_limits: jasp.QmlBool = False
+    known_parameters: jasp.QmlBool = False
+    known_parameters_mean: jasp.QmlFloat = 0.0
+    known_parameters_sd: jasp.QmlFloat = 3.0
 
-    chart_type: str = Field(default="xBarAndS", alias="chartType")
-    warning_limits: bool = Field(default=False, alias="warningLimits")
-    known_parameters: bool = Field(default=False, alias="knownParameters")
-    known_parameters_mean: float = Field(default=0.0, alias="knownParametersMean")
-    known_parameters_sd: float = Field(default=3.0, alias="knownParametersSd")
-
-    xbar_and_s_unbiasing_constant: bool = Field(default=True, alias="xBarAndSUnbiasingConstant")
-    control_limits_number_of_sigmas: float = Field(default=3.0, alias="controlLimitsNumberOfSigmas")
-
-    @field_validator(
-        "measurement_long_format",
-        "subgroup",
-        "stages_long_format",
-        "axis_labels",
-        "stages_wide_format",
-        mode="before",
+    xbar_and_s_unbiasing_constant: jasp.QmlBool = Field(
+        default=True, alias="xBarAndSUnbiasingConstant"
     )
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("measurements_wide_format", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @field_validator(
-        "manual_subgroup_size_value",
-        "known_parameters_mean",
-        "known_parameters_sd",
-        "control_limits_number_of_sigmas",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_f(cls, v: Any) -> float:
-        return coerce_float(v, 0.0)
-
-    @field_validator("fixed_subgroup_size_value", mode="before")
-    @classmethod
-    def _coerce_i(cls, v: Any) -> int:
-        return coerce_int(v, 5)
+    control_limits_number_of_sigmas: jasp.QmlFloat = 3.0
 
 
 @jasp.analysis("variablesChartsSubgroups", options_model=VariablesChartsSubgroupsOptions)
@@ -786,37 +747,19 @@ def variables_charts_subgroups(
 
 
 class VariablesChartsIndividualsOptions(ControlChartRulesMixin, _StandardReportMixin):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    measurement: jasp.QmlVar = ""
+    axis_labels: jasp.QmlVar = ""
+    stage: jasp.QmlVar = ""
 
-    measurement: str = Field(default="", alias="measurement")
-    axis_labels: str = Field(default="", alias="axisLabels")
-    stage: str = Field(default="", alias="stage")
+    xmr_chart: jasp.QmlBool = True
+    xmr_chart_moving_range_length: jasp.QmlFloat = 2.0
+    autocorrelation_plot: jasp.QmlBool = False
+    autocorrelation_plot_lags_number: jasp.QmlFloat = 25.0
+    autocorrelation_plot_ci_level: jasp.QmlCI = 0.95
 
-    xmr_chart: bool = Field(default=True, alias="xmrChart")
-    xmr_chart_moving_range_length: float = Field(default=2.0, alias="xmrChartMovingRangeLength")
-    autocorrelation_plot: bool = Field(default=False, alias="autocorrelationPlot")
-    autocorrelation_plot_lags_number: float = Field(default=25.0, alias="autocorrelationPlotLagsNumber")
-    autocorrelation_plot_ci_level: float = Field(default=0.95, alias="autocorrelationPlotCiLevel")
-
-    report_imr_chart: bool = Field(default=True, alias="reportIMRChart")
-    report_autocorrelation_chart: bool = Field(default=False, alias="reportAutocorrelationChart")
-    control_limits_number_of_sigmas: float = Field(default=3.0, alias="controlLimitsNumberOfSigmas")
-
-    @field_validator("measurement", "axis_labels", "stage", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator(
-        "xmr_chart_moving_range_length",
-        "autocorrelation_plot_lags_number",
-        "autocorrelation_plot_ci_level",
-        "control_limits_number_of_sigmas",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_f(cls, v: Any) -> float:
-        return coerce_float(v, 0.0)
+    report_imr_chart: jasp.QmlBool = Field(default=True, alias="reportIMRChart")
+    report_autocorrelation_chart: jasp.QmlBool = False
+    control_limits_number_of_sigmas: jasp.QmlFloat = 3.0
 
 
 @jasp.analysis("variablesChartsIndividuals", options_model=VariablesChartsIndividualsOptions)
@@ -1055,48 +998,45 @@ def variables_charts_individuals(
 # ===========================================================================
 
 
-class AttributesChartsOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class AttributesChartsOptions(jasp.OptionsModel):
+    defective_or_defect: jasp.QmlVar = ""
+    total: jasp.QmlVar = ""
+    time_stamp: jasp.QmlVar = ""
 
-    defective_or_defect: str = Field(default="", alias="defectiveOrDefect")
-    total: str = Field(default="", alias="total")
-    time_stamp: str = Field(default="", alias="timeStamp")
-
-    attributes_chart: str = Field(default="defectives", alias="attributesChart")
-    attributes_chart_defectives_chart_type: str = Field(default="npChart", alias="attributesChartDefectivesChartType")
-    attributes_chart_defects_chart_type: str = Field(default="cChart", alias="attributesChartDefectsChartType")
+    attributes_chart: jasp.QmlStr = "defectives"
+    attributes_chart_defectives_chart_type: jasp.QmlStr = "npChart"
+    attributes_chart_defects_chart_type: jasp.QmlStr = "cChart"
     # Classic QML RadioButtons under `defectives` declare `name:` instead of `value:`
-    defectives: bool = Field(default=True, alias="defectives")
-    np_chart: bool = Field(default=True, alias="npChart")
-    p_chart: bool = Field(default=False, alias="pChart")
-    laney_p_prime_chart: bool = Field(default=False, alias="laneyPPrimeChart")
+    defectives: jasp.QmlBool = True
+    np_chart: jasp.QmlBool = True
+    p_chart: jasp.QmlBool = False
+    laney_p_prime_chart: jasp.QmlBool = False
 
     # Report options (matching attributesCharts.qml including exact QML key spelling)
-    report: bool = Field(default=False, alias="report")
-    report_meta_data: bool = Field(default=True, alias="reportMetaData")
-    report_title: bool = Field(default=True, alias="reportTitle")
-    report_title_text: str = Field(default="", alias="reportTitleText")
-    report_measurement_name: bool = Field(default=True, alias="reportMeasurementName")
-    report_measurement_name_text: str = Field(default="", alias="reportMeasurementNameText")
-    report_performed_by: bool = Field(default=True, alias="reportPerformedBy")
-    report_performed_by_text: str = Field(default="", alias="reportPerformedByText")
-    report_id: bool = Field(default=True, alias="reportId")
-    report_id_text: str = Field(default="", alias="reportIdText")
-    report_appraiser: bool = Field(default=True, alias="reportAppraiser")
-    report_appraiser_text: str = Field(default="", alias="reportAppraiserText")
-    report_measurement_system_name: bool = Field(default=True, alias="reportMeasusrementSystemName")
-    report_measurement_system_name_text: str = Field(default="", alias="reportMeasusrementSystemNameText")
-    report_subgroup_size: bool = Field(default=True, alias="reportSubgroupSize")
-    report_subgroup_size_text: str = Field(default="", alias="reportSubgroupSizeText")
-    report_time: bool = Field(default=True, alias="reportTime")
-    report_time_text: str = Field(default="", alias="reportTimeText")
-    report_frequency: bool = Field(default=True, alias="reportFrequency")
-    report_frequency_text: str = Field(default="", alias="reportFrequencyText")
-
-    @field_validator("defective_or_defect", "total", "time_stamp", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
+    report: jasp.QmlBool = False
+    report_meta_data: jasp.QmlBool = True
+    report_title: jasp.QmlBool = True
+    report_title_text: jasp.QmlStr = ""
+    report_measurement_name: jasp.QmlBool = True
+    report_measurement_name_text: jasp.QmlStr = ""
+    report_performed_by: jasp.QmlBool = True
+    report_performed_by_text: jasp.QmlStr = ""
+    report_id: jasp.QmlBool = True
+    report_id_text: jasp.QmlStr = ""
+    report_appraiser: jasp.QmlBool = True
+    report_appraiser_text: jasp.QmlStr = ""
+    report_measurement_system_name: jasp.QmlBool = Field(
+        default=True, alias="reportMeasusrementSystemName"
+    )
+    report_measurement_system_name_text: jasp.QmlStr = Field(
+        default="", alias="reportMeasusrementSystemNameText"
+    )
+    report_subgroup_size: jasp.QmlBool = True
+    report_subgroup_size_text: jasp.QmlStr = ""
+    report_time: jasp.QmlBool = True
+    report_time_text: jasp.QmlStr = ""
+    report_frequency: jasp.QmlBool = True
+    report_frequency_text: jasp.QmlStr = ""
 
 
 def _attributes_nelson_run(
@@ -1855,95 +1795,36 @@ def attributes_charts(
 
 
 class TimeWeightedChartsOptions(_StandardReportMixin):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    data_format: jasp.QmlStr = "longFormat"
+    measurement_long_format: jasp.QmlVar = ""
+    subgroup: jasp.QmlVar = ""
+    stages_long_format: jasp.QmlVar = ""
+    measurements_wide_format: jasp.QmlVars = Field(default_factory=list)
+    axis_labels: jasp.QmlVar = ""
+    stages_wide_format: jasp.QmlVar = ""
 
-    data_format: str = Field(default="longFormat", alias="dataFormat")
-    measurement_long_format: str = Field(default="", alias="measurementLongFormat")
-    subgroup: str = Field(default="", alias="subgroup")
-    stages_long_format: str = Field(default="", alias="stagesLongFormat")
-    measurements_wide_format: list[str] = Field(default_factory=list, alias="measurementsWideFormat")
-    axis_labels: str = Field(default="", alias="axisLabels")
-    stages_wide_format: str = Field(default="", alias="stagesWideFormat")
+    subgroup_size_type: jasp.QmlStr = "individual"
+    manual_subgroup_size_value: jasp.QmlInt = 5
+    grouping_variable_method: jasp.QmlStr = "newLabel"
 
-    subgroup_size_type: str = Field(default="individual", alias="subgroupSizeType")
-    manual_subgroup_size_value: int = Field(default=5, alias="manualSubgroupSizeValue")
-    grouping_variable_method: str = Field(default="newLabel", alias="groupingVariableMethod")
+    cumulative_sum_chart: jasp.QmlBool = True
+    cumulative_sum_chart_number_sd: jasp.QmlFloat = 4.0
+    cumulative_sum_chart_shift_size: jasp.QmlFloat = 0.5
+    cumulative_sum_chart_target: jasp.QmlFloat = 0.0
+    cumulative_sum_chart_sd_source: jasp.QmlStr = "data"
+    cumulative_sum_chart_sd_method: jasp.QmlStr = "averageMovingRange"
+    cumulative_sum_chart_sd_value: jasp.QmlFloat = 3.0
+    cumulative_sum_chart_average_moving_range_length: jasp.QmlInt = 2
 
-    cumulative_sum_chart: bool = Field(default=True, alias="cumulativeSumChart")
-    cumulative_sum_chart_number_sd: float = Field(default=4.0, alias="cumulativeSumChartNumberSd")
-    cumulative_sum_chart_shift_size: float = Field(default=0.5, alias="cumulativeSumChartShiftSize")
-    cumulative_sum_chart_target: float = Field(default=0.0, alias="cumulativeSumChartTarget")
-    cumulative_sum_chart_sd_source: str = Field(default="data", alias="cumulativeSumChartSdSource")
-    cumulative_sum_chart_sd_method: str = Field(default="averageMovingRange", alias="cumulativeSumChartSdMethod")
-    cumulative_sum_chart_sd_value: float = Field(default=3.0, alias="cumulativeSumChartSdValue")
-    cumulative_sum_chart_average_moving_range_length: int = Field(
-        default=2, alias="cumulativeSumChartAverageMovingRangeLength"
-    )
+    exponentially_weighted_moving_average_chart: jasp.QmlBool = False
+    exponentially_weighted_moving_average_chart_sigma_control_limits: jasp.QmlFloat = 3.0
+    exponentially_weighted_moving_average_chart_lambda: jasp.QmlFloat = 0.3
+    exponentially_weighted_moving_average_chart_sd_source: jasp.QmlStr = "data"
+    exponentially_weighted_moving_average_chart_sd_method: jasp.QmlStr = "averageMovingRange"
+    exponentially_weighted_moving_average_chart_sd_value: jasp.QmlFloat = 3.0
+    exponentially_weighted_moving_average_chart_moving_range_length: jasp.QmlInt = 2
 
-    exponentially_weighted_moving_average_chart: bool = Field(
-        default=False, alias="exponentiallyWeightedMovingAverageChart"
-    )
-    exponentially_weighted_moving_average_chart_sigma_control_limits: float = Field(
-        default=3.0, alias="exponentiallyWeightedMovingAverageChartSigmaControlLimits"
-    )
-    exponentially_weighted_moving_average_chart_lambda: float = Field(
-        default=0.3, alias="exponentiallyWeightedMovingAverageChartLambda"
-    )
-    exponentially_weighted_moving_average_chart_sd_source: str = Field(
-        default="data", alias="exponentiallyWeightedMovingAverageChartSdSource"
-    )
-    exponentially_weighted_moving_average_chart_sd_method: str = Field(
-        default="averageMovingRange", alias="exponentiallyWeightedMovingAverageChartSdMethod"
-    )
-    exponentially_weighted_moving_average_chart_sd_value: float = Field(
-        default=3.0, alias="exponentiallyWeightedMovingAverageChartSdValue"
-    )
-    exponentially_weighted_moving_average_chart_moving_range_length: int = Field(
-        default=2, alias="exponentiallyWeightedMovingAverageChartMovingRangeLength"
-    )
-
-    rule1: bool = Field(default=True, alias="rule1")
-
-    @field_validator(
-        "measurement_long_format",
-        "subgroup",
-        "stages_long_format",
-        "axis_labels",
-        "stages_wide_format",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("measurements_wide_format", mode="before")
-    @classmethod
-    def _coerce_list(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @field_validator(
-        "cumulative_sum_chart_number_sd",
-        "cumulative_sum_chart_shift_size",
-        "cumulative_sum_chart_target",
-        "cumulative_sum_chart_sd_value",
-        "exponentially_weighted_moving_average_chart_sigma_control_limits",
-        "exponentially_weighted_moving_average_chart_lambda",
-        "exponentially_weighted_moving_average_chart_sd_value",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_f(cls, v: Any) -> float:
-        return coerce_float(v, 0.0)
-
-    @field_validator(
-        "manual_subgroup_size_value",
-        "cumulative_sum_chart_average_moving_range_length",
-        "exponentially_weighted_moving_average_chart_moving_range_length",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_i(cls, v: Any) -> int:
-        return coerce_int(v, 2)
+    rule1: jasp.QmlBool = True
 
 
 def _normalize_tw_sd_method(method: str) -> Literal["r", "s", "pooled"]:
@@ -2255,61 +2136,37 @@ def time_weighted_charts(
 
 
 class RareEventChartsOptions(_StandardReportMixin):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    variable: jasp.QmlVar = ""
+    stage: jasp.QmlVar = ""
 
-    variable: str = Field(default="", alias="variable")
-    stage: str = Field(default="", alias="stage")
+    data_type: jasp.QmlStr = "dataTypeDates"
+    data_type_dates_structure: jasp.QmlStr = "dateTime"
+    data_type_dates_format_date: jasp.QmlStr = "dm"
+    data_type_dates_format_time: jasp.QmlStr = "HM"
+    data_type_interval_type: jasp.QmlStr = "opportunities"
+    data_type_interval_time_format: jasp.QmlStr = "HM"
 
-    data_type: str = Field(default="dataTypeDates", alias="dataType")
-    data_type_dates_structure: str = Field(default="dateTime", alias="dataTypeDatesStructure")
-    data_type_dates_format_date: str = Field(default="dm", alias="dataTypeDatesFormatDate")
-    data_type_dates_format_time: str = Field(default="HM", alias="dataTypeDatesFormatTime")
-    data_type_interval_type: str = Field(default="opportunities", alias="dataTypeIntervalType")
-    data_type_interval_time_format: str = Field(default="HM", alias="dataTypeIntervalTimeFormat")
+    g_chart: jasp.QmlBool = True
+    g_chart_proportion_source: jasp.QmlStr = "data"
+    g_chart_historical_proportion: jasp.QmlFloat = 0.5
 
-    g_chart: bool = Field(default=True, alias="gChart")
-    g_chart_proportion_source: str = Field(default="data", alias="gChartProportionSource")
-    g_chart_historical_proportion: float = Field(default=0.5, alias="gChartHistoricalProportion")
-
-    t_chart: bool = Field(default=False, alias="tChart")
-    t_chart_distribution: str = Field(default="weibull", alias="tChartDistribution")
-    t_chart_distribution_parameter_source: str = Field(default="data", alias="tChartDistributionParameterSource")
-    t_chart_historical_parameters_weibull_shape: float = Field(
-        default=2.0, alias="tChartHistoricalParametersWeibullShape"
-    )
-    t_chart_historical_parameters_scale: float = Field(default=2.0, alias="tChartHistoricalParametersScale")
+    t_chart: jasp.QmlBool = False
+    t_chart_distribution: jasp.QmlStr = "weibull"
+    t_chart_distribution_parameter_source: jasp.QmlStr = "data"
+    t_chart_historical_parameters_weibull_shape: jasp.QmlFloat = 2.0
+    t_chart_historical_parameters_scale: jasp.QmlFloat = 2.0
 
     # Rare-event rules (matching rareEventCharts.qml defaults!)
-    test_set: str = Field(default="jaspDefault", alias="testSet")
-    rule1: bool = Field(default=True, alias="rule1")
-    rule2: bool = Field(default=False, alias="rule2")
-    rule2_value: int = Field(default=9, alias="rule2Value")
-    rule3: bool = Field(default=False, alias="rule3")
-    rule3_value: int = Field(default=6, alias="rule3Value")
-    rule4: bool = Field(default=False, alias="rule4")
-    rule4_value: int = Field(default=14, alias="rule4Value")
-    rule9: bool = Field(default=False, alias="rule9")
-    rule9_value: int = Field(default=3, alias="rule9Value")
-
-    @field_validator("variable", "stage", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator(
-        "g_chart_historical_proportion",
-        "t_chart_historical_parameters_weibull_shape",
-        "t_chart_historical_parameters_scale",
-        mode="before",
-    )
-    @classmethod
-    def _coerce_f(cls, v: Any) -> float:
-        return coerce_float(v, 0.0)
-
-    @field_validator("rule2_value", "rule3_value", "rule4_value", "rule9_value", mode="before")
-    @classmethod
-    def _coerce_i(cls, v: Any) -> int:
-        return coerce_int(v, 2)
+    test_set: jasp.QmlStr = "jaspDefault"
+    rule1: jasp.QmlBool = True
+    rule2: jasp.QmlBool = False
+    rule2_value: jasp.QmlInt = 9
+    rule3: jasp.QmlBool = False
+    rule3_value: jasp.QmlInt = 6
+    rule4: jasp.QmlBool = False
+    rule4_value: jasp.QmlInt = 14
+    rule9: jasp.QmlBool = False
+    rule9_value: jasp.QmlInt = 3
 
 
 _MONTH_NAMES: dict[str, int] = {
@@ -2872,40 +2729,23 @@ def rare_event_charts(
 # ===========================================================================
 
 
-class MultivariateControlChartsOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+class MultivariateControlChartsOptions(jasp.OptionsModel):
+    variables: jasp.QmlVars = Field(default_factory=list)
+    axis_labels: jasp.QmlVar = ""
+    stage: jasp.QmlVar = ""
+    training_level: jasp.QmlStr = ""
 
-    variables: list[str] = Field(default_factory=list, alias="variables")
-    axis_labels: str = Field(default="", alias="axisLabels")
-    stage: str = Field(default="", alias="stage")
-    training_level: str = Field(default="", alias="trainingLevel")
+    confidence_level_automatic: jasp.QmlBool = True
+    confidence_level: jasp.QmlCI = 0.95
 
-    confidence_level_automatic: bool = Field(default=True, alias="confidenceLevelAutomatic")
-    confidence_level: float = Field(default=0.95, alias="confidenceLevel")
+    center_table: jasp.QmlBool = False
+    covariance_matrix_table: jasp.QmlBool = False
+    t_squared_values_table: jasp.QmlBool = False
 
-    center_table: bool = Field(default=False, alias="centerTable")
-    covariance_matrix_table: bool = Field(default=False, alias="covarianceMatrixTable")
-    t_squared_values_table: bool = Field(default=False, alias="tSquaredValuesTable")
+    add_tsq_to_data: bool | None = None
+    tsq_column: jasp.QmlStr = ""
 
-    add_tsq_to_data: bool | None = Field(default=None, alias="addTsqToData")
-    tsq_column: str = Field(default="", alias="tsqColumn")
-
-    plot_color_scheme: str = Field(default="standard", alias="plotColorScheme")
-
-    @field_validator("variables", mode="before")
-    @classmethod
-    def _coerce_vars(cls, v: Any) -> list[str]:
-        return coerce_str_list(v)
-
-    @field_validator("axis_labels", "stage", "training_level", "tsq_column", mode="before")
-    @classmethod
-    def _coerce_single(cls, v: Any) -> str:
-        return coerce_single_str(v)
-
-    @field_validator("confidence_level", mode="before")
-    @classmethod
-    def _coerce_cl(cls, v: Any) -> float:
-        return coerce_float(v, 0.95)
+    plot_color_scheme: jasp.QmlStr = "standard"
 
 
 def _cov_to_corr(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
