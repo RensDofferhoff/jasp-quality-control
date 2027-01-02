@@ -31,6 +31,7 @@ from ._common import (
     _temporal_index_axis,
     append_unit_to_title,
     build_control_chart_plot,
+    build_control_chart_x_axis,
     col_to_float_array,
     col_to_str_list,
     control_chart_calculations,
@@ -1355,32 +1356,15 @@ def _build_attributes_single_plot(
     pad = (ymax - ymin) * 0.12 if ymax > ymin else 0.5
     y_domain = [ymin - pad, ymax + pad]
 
-    x_axis_obj: alt.Axis | None = None
-    if is_temporal_labels and sample_labels and len(sample_labels) == len(samples) and len(samples) > 0:
-        import json as _json
-
-        n_s = len(samples)
-        max_ticks = 6
-        if n_s <= max_ticks:
-            pick_idxs = list(range(n_s))
-        else:
-            step = max(1, (n_s - 1) // (max_ticks - 1))
-            pick_idxs = list(range(0, n_s, step))
-            if pick_idxs[-1] != n_s - 1:
-                if (n_s - 1 - pick_idxs[-1]) < max(1, step // 2) and len(pick_idxs) > 1:
-                    pick_idxs[-1] = n_s - 1
-                else:
-                    pick_idxs.append(n_s - 1)
-        tick_vals = [int(samples[idx]) for idx in pick_idxs]
-        expr_parts = [
-            f"datum.value == {int(samples[idx])} ? {_json.dumps(str(sample_labels[idx]), ensure_ascii=False)}"
-            for idx in pick_idxs
-        ]
-        x_axis_obj = alt.Axis(values=tick_vals, labelExpr=" : ".join(expr_parts) + " : ''", labelAngle=-25)
-    x_axis_kw: dict[str, Any] = {"axis": x_axis_obj} if x_axis_obj is not None else {}
+    x_axis_obj = build_control_chart_x_axis(
+        min_x,
+        max_x,
+        axis_labels=sample_labels if (sample_labels and len(sample_labels) == len(samples)) else None,
+        is_temporal=is_temporal_labels,
+    )
 
     def _ax(field: str = "sample:Q") -> alt.X:
-        return alt.X(field, title=x_axis_title, scale=alt.Scale(domain=x_domain), **x_axis_kw)
+        return alt.X(field, title=x_axis_title, scale=alt.Scale(domain=x_domain, nice=False), axis=x_axis_obj)
 
     x_enc = _ax("sample:Q")
     y_scale = alt.Scale(domain=y_domain)
@@ -2945,14 +2929,25 @@ def _build_hotelling_plot(
         all_y = all_tsq + [ucl1, lcl1, 0.0]
 
     samples = list(range(1, n_total + 1))
-    x_domain = [0.5, max(1.0, float(n_total)) * 1.2 + 0.8]
+    x_domain = [0.5, max(1.0, float(n_total)) + max(2.2, float(n_total) * 0.20)]
     ymin = min(all_y) if all_y else 0.0
     ymax = max(all_y) if all_y else 1.0
-    pad = (ymax - ymin) * 0.12 if ymax > ymin else 1.0
-    y_domain = [min(0.0, ymin - pad * 0.3), ymax + pad]
+    span = ymax - ymin if ymax > ymin else 1.0
+    top_pad = 0.26 * span if phased else 0.12 * span
+    y_domain = [min(0.0, ymin - 0.06 * span), ymax + top_pad]
 
-    x_enc = alt.X("sample:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain))
-    y_scale = alt.Scale(domain=y_domain)
+    x_axis_obj = build_control_chart_x_axis(1, max(1, n_total), axis_labels=axis_labels)
+
+    def _hx(field: str) -> alt.X:
+        return alt.X(
+            field,
+            title=x_axis_title,
+            scale=alt.Scale(domain=x_domain, nice=False),
+            axis=x_axis_obj,
+        )
+
+    x_enc = _hx("sample:Q")
+    y_scale = alt.Scale(domain=y_domain, nice=False)
     y_title = "Hotelling T²"
 
     pt_df = pl.DataFrame(
@@ -2976,49 +2971,70 @@ def _build_hotelling_plot(
                 "x": [0.5, n_train + 0.5, 0.5, n_train + 0.5],
                 "x2": [n_train + 0.5, n_total + 0.5, n_train + 0.5, n_total + 0.5],
                 "y": [ucl1, ucl2, lcl1, lcl2],
+                "limit": ["Phase I UCL", "Phase II UCL", "Phase I LCL", "Phase II LCL"],
             }
         )
         layers.append(
             alt.Chart(seg_df)
             .mark_rule(color=col_out, strokeWidth=1.8, strokeDash=[5, 4], clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+                x=_hx("x:Q"),
                 x2="x2:Q",
                 y=alt.Y("y:Q", title=y_title, scale=y_scale),
+                tooltip=[
+                    alt.Tooltip("limit:N", title="Limit"),
+                    alt.Tooltip("y:Q", title=y_title, format=".4g"),
+                ],
             )
         )
         # Phase divider
         layers.append(
             alt.Chart(pl.DataFrame({"x": [n_train + 0.5]}))
             .mark_rule(strokeDash=[3, 3], strokeWidth=1.4, clip=True)
-            .encode(x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)))
+            .encode(x=_hx("x:Q"))
         )
-        # Phase headers
+        # Phase headers (top open strip, strictly above all data points & limits)
         hdr_df = pl.DataFrame(
             {
                 "x": [(0.5 + n_train + 0.5) / 2.0, (n_train + 0.5 + n_total + 0.5) / 2.0],
-                "y": [y_domain[1] - (y_domain[1] - y_domain[0]) * 0.04] * 2,
+                "y": [ymax + 0.20 * span] * 2,
                 "label": [f"Training ({res['trainingLevel']})", "Test"],
             }
         )
         layers.append(
             alt.Chart(hdr_df)
-            .mark_text(fontWeight="bold", clip=True)
+            .mark_text(fontWeight="bold", baseline="middle", clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+                x=_hx("x:Q"),
                 y=alt.Y("y:Q", title=y_title, scale=y_scale),
                 text="label:N",
             )
         )
+        # Phase I limit summary cleanly placed under Training header (zero divider/data collisions)
+        p1_cap_df = pl.DataFrame(
+            {
+                "x": [(0.5 + n_train + 0.5) / 2.0],
+                "y": [ymax + 0.10 * span],
+                "label": [f"UCL = {control_chart_label_value(ucl1)} · LCL = {control_chart_label_value(lcl1)}"],
+            }
+        )
+        layers.append(
+            alt.Chart(p1_cap_df)
+            .mark_text(fontSize=9.5, opacity=0.82, baseline="middle", clip=True)
+            .encode(
+                x=_hx("x:Q"),
+                y=alt.Y("y:Q", title=y_title, scale=y_scale),
+                text="label:N",
+            )
+        )
+        # Phase II right-margin labels (empty right margin past final observation)
         lbl_df = pl.DataFrame(
             {
-                "x": [n_train + 0.7, n_total + 0.7, n_train + 0.7, n_total + 0.7],
-                "y": [ucl1, ucl2, lcl1, lcl2],
+                "x": [n_total + 0.7, n_total + 0.7],
+                "y": [ucl2, lcl2],
                 "label": [
-                    f"UCL = {round(ucl1, 3)}",
-                    f"UCL = {round(ucl2, 3)}",
-                    f"LCL = {round(lcl1, 3)}",
-                    f"LCL = {round(lcl2, 3)}",
+                    f"UCL = {control_chart_label_value(ucl2)}",
+                    f"LCL = {control_chart_label_value(lcl2)}",
                 ],
             }
         )
@@ -3028,22 +3044,30 @@ def _build_hotelling_plot(
                 "x": [0.5, 0.5],
                 "x2": [n_total + 0.5, n_total + 0.5],
                 "y": [ucl1, lcl1],
+                "limit": ["UCL", "LCL"],
             }
         )
         layers.append(
             alt.Chart(seg_df)
             .mark_rule(color=col_out, strokeWidth=1.8, strokeDash=[5, 4], clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+                x=_hx("x:Q"),
                 x2="x2:Q",
                 y=alt.Y("y:Q", title=y_title, scale=y_scale),
+                tooltip=[
+                    alt.Tooltip("limit:N", title="Limit"),
+                    alt.Tooltip("y:Q", title=y_title, format=".4g"),
+                ],
             )
         )
         lbl_df = pl.DataFrame(
             {
                 "x": [n_total + 0.7, n_total + 0.7],
                 "y": [ucl1, lcl1],
-                "label": [f"UCL = {round(ucl1, 3)}", f"LCL = {round(lcl1, 3)}"],
+                "label": [
+                    f"UCL = {control_chart_label_value(ucl1)}",
+                    f"LCL = {control_chart_label_value(lcl1)}",
+                ],
             }
         )
 
@@ -3076,9 +3100,9 @@ def _build_hotelling_plot(
     )
     layers.append(
         alt.Chart(lbl_df)
-        .mark_text(align="left", dx=3, fontSize=10, clip=True)
+        .mark_text(align="left", baseline="middle", dx=4, fontSize=10, clip=True)
         .encode(
-            x=alt.X("x:Q", title=x_axis_title, scale=alt.Scale(domain=x_domain)),
+            x=_hx("x:Q"),
             y=alt.Y("y:Q", title=y_title, scale=y_scale),
             text="label:N",
         )

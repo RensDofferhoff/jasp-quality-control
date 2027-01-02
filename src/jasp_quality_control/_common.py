@@ -143,6 +143,104 @@ def is_temporal_column(
     return False
 
 
+def clean_integer_ticks(x_lo: int, x_hi: int, *, max_ticks: int = 10) -> list[int]:
+    """Return tidy integer ticks spanning `[x_lo, x_hi]` inclusive of both endpoints.
+
+    Guarantees Tufte rangeframe axes bracket observation 1..N cleanly with zero
+    trailing empty ticks in the right-side label margin and `<= max_ticks` ticks.
+    """
+    lo = int(math.floor(x_lo))
+    hi = int(math.ceil(x_hi))
+    cap = max(2, int(max_ticks))
+    if hi <= lo:
+        return [lo]
+    if (hi - lo + 1) <= cap:
+        return list(range(lo, hi + 1))
+
+    raw_b = sorted({int(round(v)) for v in jg.pretty_breaks(float(lo), float(hi), n=min(7, cap - 1)) if math.isfinite(v)})
+    if len(raw_b) >= 2:
+        diffs = sorted(raw_b[i + 1] - raw_b[i] for i in range(len(raw_b) - 1))
+        step = max(1, int(diffs[len(diffs) // 2]))
+    else:
+        step = max(1, int(math.ceil((hi - lo) / max(1, cap - 1))))
+
+    inner = [v for v in raw_b if lo < v < hi]
+    if not inner:
+        first_m = int(math.ceil(lo / step) * step)
+        if first_m <= lo:
+            first_m += step
+        if first_m < hi:
+            inner = list(range(first_m, hi, step))
+
+    if inner and (inner[0] - lo) <= 0.50 * step:
+        inner = inner[1:]
+    if inner and (hi - inner[-1]) < 0.50 * step:
+        inner = inner[:-1]
+
+    ticks = sorted({lo, *inner, hi})
+    if len(ticks) > cap:
+        n_int = cap - 2
+        if n_int <= 0:
+            ticks = [lo, hi]
+        else:
+            mid_pool = ticks[1:-1]
+            if len(mid_pool) <= n_int:
+                chosen_mid = mid_pool
+            else:
+                idxs = sorted({int(round(i * (len(mid_pool) - 1) / max(1, n_int - 1))) for i in range(n_int)})
+                chosen_mid = [mid_pool[i] for i in idxs]
+            ticks = sorted({lo, *chosen_mid, hi})
+    return ticks
+
+
+def build_control_chart_x_axis(
+    min_x: int,
+    max_x: int,
+    *,
+    axis_labels: Sequence[str | None] | None = None,
+    is_temporal: bool = False,
+    max_ticks: int = 10,
+) -> alt.Axis:
+    """Build a bounded Vega-Lite v6 x-axis covering `[min_x, max_x]` with optional decoded labels."""
+    lo = int(min_x)
+    hi = int(max_x)
+    if hi < lo:
+        lo, hi = hi, lo
+
+    has_labels = axis_labels is not None and len(axis_labels) > 0
+    if has_labels and axis_labels is not None:
+        sample_lbls = [
+            jg.decode_label(str(axis_labels[i]))
+            for i in range(min(len(axis_labels), max(hi, 1)))
+            if axis_labels[i] is not None
+        ]
+        max_len = max((len(s) for s in sample_lbls), default=0)
+        eff_max = 6 if (is_temporal or max_len >= 9) else max_ticks
+    else:
+        max_len = 0
+        eff_max = max_ticks
+
+    positions = clean_integer_ticks(lo, hi, max_ticks=eff_max)
+
+    if has_labels and axis_labels is not None:
+        parts: list[str] = []
+        valid_pos: list[int] = []
+        for pos in positions:
+            if 1 <= pos <= len(axis_labels) and axis_labels[pos - 1] is not None:
+                lbl = jg.decode_label(str(axis_labels[pos - 1]))
+                parts.append(f"datum.value == {pos} ? {json.dumps(lbl, ensure_ascii=False)}")
+                valid_pos.append(pos)
+            else:
+                parts.append(f"datum.value == {pos} ? {json.dumps(str(pos))}")
+                valid_pos.append(pos)
+        if parts:
+            label_expr = " : ".join(parts) + " : ''"
+            angle = -25 if (is_temporal or max_len >= 9) else 0
+            return alt.Axis(values=valid_pos, labelExpr=label_expr, labelAngle=angle)
+
+    return alt.Axis(values=positions, format="d")
+
+
 def _temporal_index_axis(
     axis_labels: Sequence[str] | None,
     max_x: int,
@@ -155,23 +253,7 @@ def _temporal_index_axis(
     n = min(int(max_x), len(axis_labels))
     if n <= 0:
         return None
-    max_ticks = 6
-    if n <= max_ticks:
-        positions = list(range(1, n + 1))
-    else:
-        step = max(1, (n - 1) // (max_ticks - 1))
-        positions = list(range(1, n + 1, step))
-        if positions[-1] != n:
-            if (n - positions[-1]) < max(1, step // 2) and len(positions) > 1:
-                positions[-1] = n
-            else:
-                positions.append(n)
-    parts: list[str] = []
-    for pos in positions:
-        lbl = str(axis_labels[pos - 1])
-        parts.append(f"datum.value == {pos} ? {json.dumps(lbl, ensure_ascii=False)}")
-    label_expr = " : ".join(parts) + " : ''"
-    return alt.Axis(values=positions, labelExpr=label_expr, labelAngle=-25)
+    return build_control_chart_x_axis(1, n, axis_labels=axis_labels, is_temporal=True, max_ticks=6)
 
 
 def col_to_float_array(
@@ -1892,10 +1974,10 @@ def control_chart_calculations(
             last_u = float(ucl_arr[cl_len - 1]) if cl_len > 0 else float("nan")
             is_last = st == n_stages
             lx = float(stage_max_x) + 0.7 if is_last else float(stage_max_x) + 0.5
-            for prefix, yv in (("CL = ", last_c), ("LCL = ", last_l), ("UCL = ", last_u)):
+            for kind_name, prefix, yv in (("CL", "CL = ", last_c), ("LCL", "LCL = ", last_l), ("UCL", "UCL = ", last_u)):
                 if math.isfinite(yv):
                     txt = f"{prefix}{control_chart_label_value(yv)}" if is_last else control_chart_label_value(yv)
-                    cl_labels.append({"x": lx, "y": yv, "label": txt, "stage": st})
+                    cl_labels.append({"x": lx, "y": yv, "label": txt, "stage": st, "kind": kind_name})
 
         lower_flags = [
             (plot_type == "cusum" and idx_0 >= len(plot_stat) // 2)
@@ -2086,9 +2168,20 @@ def build_control_chart_plot(
     layers: list[alt.Chart] = []
 
     # Compute clean x/y bounds
-    all_x = [r["subgroup"] for r in calc["pointData"]] or [1]
+    all_x = [int(r["subgroup"]) for r in calc["pointData"]] or [1]
+    min_x = min(all_x)
     max_x = max(all_x)
-    x_domain = [0.5, max_x * 1.18 + 0.8]
+    raw_cl_labels = list(calc.get("clLabels") or [])
+    right_cl_labels = [r for r in raw_cl_labels if float(r["x"]) > max_x + 0.55]
+    inner_cl_labels = [r for r in raw_cl_labels if float(r["x"]) <= max_x + 0.55]
+    has_stages = bool(calc.get("hasStages") and calc.get("stageLabels"))
+    has_inner_caps = has_stages and len(inner_cl_labels) > 0
+
+    span_x = max(1, max_x - min_x)
+    if right_cl_labels:
+        x_domain = [min_x - 0.5, max_x + max(2.2, span_x * 0.20)]
+    else:
+        x_domain = [min_x - 0.5, max_x + 0.5]
 
     all_y: list[float] = [float(r["plotStatistic"]) for r in pts_valid]
     for r in cl_rows:
@@ -2101,30 +2194,41 @@ def build_control_chart_plot(
                 all_y.append(float(v))
     if all_y:
         ymin, ymax = min(all_y), max(all_y)
-        pad = (ymax - ymin) * 0.12 if ymax > ymin else 1.0
-        y_domain = [ymin - pad, ymax + pad]
+        span_y = ymax - ymin if ymax > ymin else 1.0
+        top_pad = 0.26 * span_y if has_inner_caps else (0.16 * span_y if has_stages else 0.10 * span_y)
+        y_domain = [ymin - 0.08 * span_y, ymax + top_pad]
     else:
+        ymin, ymax, span_y = 0.0, 1.0, 1.0
         y_domain = [0.0, 1.0]
 
-    x_axis_obj = _temporal_index_axis(axis_labels, max_x, is_temporal=is_temporal_labels)
-    x_axis_kw: dict[str, Any] = {"axis": x_axis_obj} if x_axis_obj is not None else {}
+    x_axis_obj = build_control_chart_x_axis(
+        min_x,
+        max_x,
+        axis_labels=axis_labels,
+        is_temporal=is_temporal_labels,
+    )
 
     def _x_enc(field: str = "subgroup:Q") -> alt.X:
-        return alt.X(field, title=x_axis_title, scale=alt.Scale(domain=x_domain), **x_axis_kw)
+        return alt.X(
+            field,
+            title=x_axis_title,
+            scale=alt.Scale(domain=x_domain, nice=False),
+            axis=x_axis_obj,
+        )
 
     x_enc = _x_enc("subgroup:Q")
-    y_enc_cl = alt.Scale(domain=y_domain)
+    y_enc_cl = alt.Scale(domain=y_domain, nice=False)
 
     # Control limit step lines (CL green, UCL/LCL red)
     if cl_rows:
         df_cl = pl.DataFrame(cl_rows)
         dash = [0] if phase2 else [5, 4]
-        for field_name, color, sw, stroke_dash in (
-            ("center", "#2ca02c", 1.8, [0]),
-            ("UCL", "#d62728", 1.8, dash),
-            ("LCL", "#d62728", 1.8, dash),
+        for field_name, lim_label, color, sw, stroke_dash in (
+            ("center", "CL", "#2ca02c", 1.8, [0]),
+            ("UCL", "UCL", "#d62728", 1.8, dash),
+            ("LCL", "LCL", "#d62728", 1.8, dash),
         ):
-            sub_cl = df_cl.filter(pl.col(field_name).is_not_null())
+            sub_cl = df_cl.filter(pl.col(field_name).is_not_null()).with_columns(pl.lit(lim_label).alias("_lim"))
             if sub_cl.height > 0:
                 kw: dict[str, Any] = {
                     "interpolate": "step-after",
@@ -2141,6 +2245,10 @@ def build_control_chart_plot(
                         x=x_enc,
                         y=alt.Y(f"{field_name}:Q", title=y_axis_title, scale=y_enc_cl),
                         detail=alt.Detail("stage:N"),
+                        tooltip=[
+                            alt.Tooltip("_lim:N", title="Limit"),
+                            alt.Tooltip(f"{field_name}:Q", title=y_axis_title, format=".4g"),
+                        ],
                     )
                 )
         if warning_limits:
@@ -2170,27 +2278,67 @@ def build_control_chart_plot(
                     .encode(y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl))
                 )
 
-    # Stage dividers & stage headers
-    if calc.get("hasStages") and calc.get("stageLabels"):
-        sep_xs = [float(s["separationLine"]) for s in calc["stageLabels"] if s.get("separationLine") is not None]
+    # Stage dividers, stage headers, and non-colliding non-final stage limit captions
+    if has_stages:
+        stage_labels_list = list(calc["stageLabels"])
+        sep_xs = [float(s["separationLine"]) for s in stage_labels_list if s.get("separationLine") is not None]
         if sep_xs:
             layers.append(
                 alt.Chart(pl.DataFrame({"x": sep_xs}))
                 .mark_rule(strokeDash=[3, 3], strokeWidth=1.2, clip=True)
                 .encode(x=_x_enc("x:Q"))
             )
+        hdr_y = ymax + (0.20 * span_y if has_inner_caps else 0.10 * span_y)
         st_lbl_df = pl.DataFrame(
-            [{"x": float(s["x"]), "y": y_domain[1] - (y_domain[1] - y_domain[0]) * 0.04, "label": str(s["label"])} for s in calc["stageLabels"]]
+            [{"x": float(s["x"]), "y": hdr_y, "label": str(s["label"])} for s in stage_labels_list]
         )
         layers.append(
             alt.Chart(st_lbl_df)
-            .mark_text(fontWeight="bold", clip=True)
+            .mark_text(fontWeight="bold", baseline="middle", clip=True)
             .encode(
                 x=_x_enc("x:Q"),
                 y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl),
                 text="label:N",
             )
         )
+        if has_inner_caps and len(stage_labels_list) <= 3:
+            cap_rows: list[dict[str, Any]] = []
+            for st_idx in range(len(stage_labels_list) - 1):
+                st_info = stage_labels_list[st_idx]
+                st_num = st_idx + 1
+                next_sep = stage_labels_list[st_idx + 1].get("separationLine")
+                st_lbls = [
+                    r for r in inner_cl_labels
+                    if r.get("stage") == st_num
+                    or (next_sep is not None and abs(float(r["x"]) - float(next_sep)) < 0.75)
+                ]
+                if not st_lbls:
+                    continue
+                by_kind: dict[str, str] = {}
+                for r in st_lbls:
+                    k_nm = str(r.get("kind") or "")
+                    if k_nm and k_nm not in by_kind:
+                        by_kind[k_nm] = str(r["label"])
+                parts_txt = [f"{k_nm} {by_kind[k_nm]}" for k_nm in ("UCL", "CL", "LCL") if k_nm in by_kind]
+                if not parts_txt:
+                    parts_txt = [str(r["label"]) for r in st_lbls]
+                cap_rows.append(
+                    {
+                        "x": float(st_info["x"]),
+                        "y": ymax + 0.10 * span_y,
+                        "label": " · ".join(parts_txt),
+                    }
+                )
+            if cap_rows:
+                layers.append(
+                    alt.Chart(pl.DataFrame(cap_rows))
+                    .mark_text(fontSize=9.5, opacity=0.82, baseline="middle", clip=True)
+                    .encode(
+                        x=_x_enc("x:Q"),
+                        y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl),
+                        text="label:N",
+                    )
+                )
 
     # Data series line & points (violations highlighted red)
     if pts_valid:
@@ -2199,8 +2347,8 @@ def build_control_chart_plot(
         for r in pts_valid:
             rr = dict(r)
             sg_idx = int(r["subgroup"])
-            if has_custom_labels and axis_labels is not None and 1 <= sg_idx <= len(axis_labels):
-                rr["sampleLabel"] = str(axis_labels[sg_idx - 1])
+            if has_custom_labels and axis_labels is not None and 1 <= sg_idx <= len(axis_labels) and axis_labels[sg_idx - 1] is not None:
+                rr["sampleLabel"] = jg.decode_label(str(axis_labels[sg_idx - 1]))
             else:
                 rr["sampleLabel"] = str(sg_idx)
             pts_enriched.append(rr)
@@ -2249,12 +2397,12 @@ def build_control_chart_plot(
             )
         )
 
-    # Limit labels (CL / LCL / UCL) on the right
-    if calc.get("clLabels"):
-        df_lbl = pl.DataFrame(calc["clLabels"])
+    # Limit labels (CL / LCL / UCL) cleanly placed in the empty right margin (final stage only)
+    if right_cl_labels:
+        df_lbl = pl.DataFrame(right_cl_labels)
         layers.append(
             alt.Chart(df_lbl)
-            .mark_text(align="left", dx=3, fontSize=10, clip=True)
+            .mark_text(align="left", baseline="middle", dx=4, fontSize=10, clip=True)
             .encode(
                 x=_x_enc("x:Q"),
                 y=alt.Y("y:Q", title=y_axis_title, scale=y_enc_cl),

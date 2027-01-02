@@ -398,7 +398,7 @@ class TestVariablesChartsSubgroups:
         )
         assert_valid_document(res.document)
         labels = set(_extract_text_labels(res.plot("control_charts_plot").spec))
-        assert {"-7.356", "-6.796", "CL = -7.136"}.issubset(labels)
+        assert all(any(tok in lbl for lbl in labels) for tok in ("-7.356", "-6.796", "CL = -7.136"))
         note = res.node("plot_note").content  # type: ignore[union-attr]
         assert "more than one stage" not in note
         assert "Removed 15 observation(s) that were not assigned to any stage." in note

@@ -3322,17 +3322,28 @@ def _build_residual_vs_fitted_chart(
     fitted: np.ndarray, residuals: np.ndarray, width: int = 380, height: int = 300
 ) -> alt.LayerChart:
     df = pl.DataFrame({"fitted": fitted.tolist(), "resid": residuals.tolist()})
+    fin_f = fitted[np.isfinite(fitted)]
+    if len(fin_f) > 0:
+        fmin, fmax = float(np.min(fin_f)), float(np.max(fin_f))
+        if fmax > fmin:
+            x_scale = alt.Scale(zero=False, padding=6)
+        else:
+            d = max(abs(fmin) * 0.05, 0.5)
+            x_scale = alt.Scale(domain=[fmin - d, fmax + d], zero=False)
+    else:
+        x_scale = alt.Scale(zero=False)
+    y_scale = alt.Scale(zero=False, padding=6)
     rule = (
         alt.Chart(pl.DataFrame({"y": [0.0]}))
         .mark_rule(strokeDash=[4, 4], strokeWidth=1.2, clip=True)
-        .encode(y=alt.Y("y:Q", title="Residuals"))
+        .encode(y=alt.Y("y:Q", title="Residuals", scale=y_scale))
     )
     pts = (
         alt.Chart(df)
         .mark_point(filled=True, size=55, clip=True)
         .encode(
-            x=alt.X("fitted:Q", title="Fitted values"),
-            y=alt.Y("resid:Q", title="Residuals"),
+            x=alt.X("fitted:Q", title="Fitted values", scale=x_scale),
+            y=alt.Y("resid:Q", title="Residuals", scale=y_scale),
             tooltip=[
                 alt.Tooltip("fitted:Q", title="Fitted", format=".4g"),
                 alt.Tooltip("resid:Q", title="Residual", format=".4g"),
@@ -3635,9 +3646,37 @@ def _build_factorial_effect_chart(
     df = pl.DataFrame(rows)
     layers: list[alt.Chart] = []
 
+    y_vals: list[float] = []
+    for r in rows:
+        for k in ("y", "lower", "upper"):
+            v = r.get(k)
+            if v is not None and isinstance(v, (int, float)) and math.isfinite(float(v)):
+                y_vals.append(float(v))
+    if y_vals:
+        ymin, ymax = min(y_vals), max(y_vals)
+        if ymax > ymin:
+            y_scale = alt.Scale(zero=False, padding=6)
+        else:
+            d = max(abs(ymin) * 0.05, 0.5)
+            y_scale = alt.Scale(domain=[ymin - d, ymax + d], zero=False)
+    else:
+        y_scale = alt.Scale(zero=False)
+
     if continuous_x:
-        x_enc = alt.X("x:Q", title=x_label)
+        x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False, padding=6))
+        # On smooth dense grids (e.g. 51 points), draw visible markers at endpoints per series (matching R NG)
         if group_label is not None:
+            pt_rows: list[dict[str, Any]] = []
+            by_g: dict[str, list[dict[str, Any]]] = {}
+            for r in rows:
+                by_g.setdefault(str(r.get("group", "")), []).append(r)
+            for grp_rows in by_g.values():
+                if len(grp_rows) > 10:
+                    s_rows = sorted(grp_rows, key=lambda d: float(d["x"]))
+                    pt_rows.extend([s_rows[0], s_rows[-1]])
+                else:
+                    pt_rows.extend(grp_rows)
+            df_pts = pl.DataFrame(pt_rows) if pt_rows else df
             col_enc = alt.Color("group:N", title=group_label, sort=group_order)
             if has_ci:
                 df_ci = df.filter(pl.col("lower").is_not_null() & pl.col("upper").is_not_null())
@@ -3647,7 +3686,7 @@ def _build_factorial_effect_chart(
                         .mark_area(opacity=0.2, clip=True)
                         .encode(
                             x=x_enc,
-                            y=alt.Y("lower:Q", title=y_label),
+                            y=alt.Y("lower:Q", title=y_label, scale=y_scale),
                             y2="upper:Q",
                             color=col_enc,
                         )
@@ -3655,14 +3694,14 @@ def _build_factorial_effect_chart(
             layers.append(
                 alt.Chart(df)
                 .mark_line(strokeWidth=2.0, clip=True)
-                .encode(x=x_enc, y=alt.Y("y:Q", title=y_label), color=col_enc)
+                .encode(x=x_enc, y=alt.Y("y:Q", title=y_label, scale=y_scale), color=col_enc)
             )
             layers.append(
-                alt.Chart(df)
-                .mark_point(filled=True, size=25, opacity=0.6, clip=True)
+                alt.Chart(df_pts)
+                .mark_point(filled=True, size=60, clip=True)
                 .encode(
                     x=x_enc,
-                    y=alt.Y("y:Q", title=y_label),
+                    y=alt.Y("y:Q", title=y_label, scale=y_scale),
                     color=col_enc,
                     tooltip=[
                         alt.Tooltip("x:Q", title=x_label, format=".4g"),
@@ -3672,23 +3711,30 @@ def _build_factorial_effect_chart(
                 )
             )
         else:
+            if len(rows) > 10:
+                s_rows = sorted(rows, key=lambda d: float(d["x"]))
+                df_pts = pl.DataFrame([s_rows[0], s_rows[-1]])
+            else:
+                df_pts = df
             if has_ci:
                 df_ci = df.filter(pl.col("lower").is_not_null() & pl.col("upper").is_not_null())
                 if df_ci.height > 0:
                     layers.append(
                         alt.Chart(df_ci)
                         .mark_area(opacity=0.2, clip=True)
-                        .encode(x=x_enc, y=alt.Y("lower:Q", title=y_label), y2="upper:Q")
+                        .encode(x=x_enc, y=alt.Y("lower:Q", title=y_label, scale=y_scale), y2="upper:Q")
                     )
             layers.append(
-                alt.Chart(df).mark_line(strokeWidth=2.0, clip=True).encode(x=x_enc, y=alt.Y("y:Q", title=y_label))
+                alt.Chart(df)
+                .mark_line(strokeWidth=2.0, clip=True)
+                .encode(x=x_enc, y=alt.Y("y:Q", title=y_label, scale=y_scale))
             )
             layers.append(
-                alt.Chart(df)
-                .mark_point(filled=True, size=30, clip=True)
+                alt.Chart(df_pts)
+                .mark_point(filled=True, size=65, clip=True)
                 .encode(
                     x=x_enc,
-                    y=alt.Y("y:Q", title=y_label),
+                    y=alt.Y("y:Q", title=y_label, scale=y_scale),
                     tooltip=[
                         alt.Tooltip("x:Q", title=x_label, format=".4g"),
                         alt.Tooltip("y:Q", title=y_label, format=".4g"),
@@ -3707,7 +3753,7 @@ def _build_factorial_effect_chart(
                         .mark_errorbar(ticks=True, clip=True)
                         .encode(
                             x=x_enc_d,
-                            y=alt.Y("lower:Q", title=y_label),
+                            y=alt.Y("lower:Q", title=y_label, scale=y_scale),
                             y2="upper:Q",
                             color=col_enc,
                         )
@@ -3715,14 +3761,14 @@ def _build_factorial_effect_chart(
             layers.append(
                 alt.Chart(df)
                 .mark_line(strokeWidth=2.0, clip=True)
-                .encode(x=x_enc_d, y=alt.Y("y:Q", title=y_label), color=col_enc, detail="group:N")
+                .encode(x=x_enc_d, y=alt.Y("y:Q", title=y_label, scale=y_scale), color=col_enc, detail="group:N")
             )
             layers.append(
                 alt.Chart(df)
                 .mark_point(filled=True, size=75, clip=True)
                 .encode(
                     x=x_enc_d,
-                    y=alt.Y("y:Q", title=y_label),
+                    y=alt.Y("y:Q", title=y_label, scale=y_scale),
                     color=col_enc,
                     tooltip=[
                         alt.Tooltip("x:N", title=x_label),
@@ -3738,19 +3784,19 @@ def _build_factorial_effect_chart(
                     layers.append(
                         alt.Chart(df_ci)
                         .mark_errorbar(ticks=True, clip=True)
-                        .encode(x=x_enc_d, y=alt.Y("lower:Q", title=y_label), y2="upper:Q")
+                        .encode(x=x_enc_d, y=alt.Y("lower:Q", title=y_label, scale=y_scale), y2="upper:Q")
                     )
             layers.append(
                 alt.Chart(df)
                 .mark_line(strokeWidth=2.0, clip=True)
-                .encode(x=x_enc_d, y=alt.Y("y:Q", title=y_label))
+                .encode(x=x_enc_d, y=alt.Y("y:Q", title=y_label, scale=y_scale))
             )
             layers.append(
                 alt.Chart(df)
                 .mark_point(filled=True, size=80, clip=True)
                 .encode(
                     x=x_enc_d,
-                    y=alt.Y("y:Q", title=y_label),
+                    y=alt.Y("y:Q", title=y_label, scale=y_scale),
                     tooltip=[
                         alt.Tooltip("x:N", title=x_label),
                         alt.Tooltip("y:Q", title=y_label, format=".4g"),

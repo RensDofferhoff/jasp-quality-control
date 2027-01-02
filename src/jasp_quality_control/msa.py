@@ -33,6 +33,7 @@ from ._common import (
     ControlChartRulesMixin,
     QcDataError,
     build_control_chart_plot,
+    build_control_chart_x_axis,
     col_to_float_array,
     col_to_str_list,
     control_chart_calculations,
@@ -756,67 +757,64 @@ def _build_type1_run_chart(
     n_sigma = sv_mult / 2.0
 
     y_vals_all: list[float] = list(values.tolist()) + [obs_mean, ref_val]
-    hlines: list[dict[str, Any]] = [
-        {"y": ref_val, "label": "Ref.", "color": "#006400", "dash": "solid"},
-        {"y": obs_mean, "label": "Mean", "color": "#1e90ff", "dash": "solid"},
+    ref_rows: list[dict[str, Any]] = [
+        {"y": obs_mean, "series": "Mean", "dash": "solid"},
+        {"y": ref_val, "series": "Reference", "dash": "solid"},
     ]
+    series_levels: list[str] = ["Mean", "Reference"]
+    series_colors: list[str] = ["#1f77b4", "#2ca02c"]
+
     if obs_sd is not None and math.isfinite(obs_sd):
         hi_s = obs_mean + n_sigma * obs_sd
         lo_s = obs_mean - n_sigma * obs_sd
         y_vals_all.extend([hi_s, lo_s])
         ns_txt = f"{int(n_sigma)}" if float(n_sigma).is_integer() else f"{n_sigma:g}"
-        hlines.append({"y": hi_s, "label": f"Mean + {ns_txt}s", "color": "#d62728", "dash": "dotted"})
-        hlines.append({"y": lo_s, "label": f"Mean - {ns_txt}s", "color": "#d62728", "dash": "dotted"})
+        s_lbl = f"Mean \u00b1 {ns_txt}s"
+        ref_rows.append({"y": hi_s, "series": s_lbl, "dash": "dotted"})
+        ref_rows.append({"y": lo_s, "series": s_lbl, "dash": "dotted"})
+        series_levels.append(s_lbl)
+        series_colors.append("#e15759")
     if show_tol_lines:
         pct_one = k_pct / 200.0
         hi_t = ref_val + pct_one * tol_val
         lo_t = ref_val - pct_one * tol_val
         y_vals_all.extend([hi_t, lo_t])
-        hlines.append({"y": hi_t, "label": f"Ref. + {pct_one:.2f} * tol.", "color": "#8b0000", "dash": "dashed"})
-        hlines.append({"y": lo_t, "label": f"Ref. - {pct_one:.2f} * tol.", "color": "#8b0000", "dash": "dashed"})
+        t_lbl = f"Ref. \u00b1 {pct_one:.2f} * tol."
+        ref_rows.append({"y": hi_t, "series": t_lbl, "dash": "dashed"})
+        ref_rows.append({"y": lo_t, "series": t_lbl, "dash": "dashed"})
+        series_levels.append(t_lbl)
+        series_colors.append("#d55e00")
 
     ymin = min(y_vals_all)
     ymax = max(y_vals_all)
     span = ymax - ymin if ymax > ymin else 1.0
-    y_domain = [ymin - 0.1 * span, ymax + 0.1 * span]
+    y_domain = [ymin - 0.08 * span, ymax + 0.08 * span]
     x_max = max(n, 1)
-    x_domain = [0.5, x_max * 1.28 + 1.0]
-
-    # Repel right-side labels vertically so identical values (e.g. Mean == Ref.) don't overlap
-    sorted_lbls = sorted(hlines, key=lambda d: d["y"])
-    min_gap = 0.065 * (y_domain[1] - y_domain[0])
-    placed_y: list[float] = []
-    for item in sorted_lbls:
-        yy = float(item["y"])
-        if placed_y and yy - placed_y[-1] < min_gap:
-            yy = placed_y[-1] + min_gap
-        placed_y.append(yy)
-    # Clamp inside y_domain if pushed near top
-    if placed_y and placed_y[-1] > y_domain[1] - 0.02 * span:
-        y_domain[1] = placed_y[-1] + 0.05 * span
+    x_domain = [0.5, x_max + 0.5]
+    x_axis_obj = build_control_chart_x_axis(1, x_max)
 
     df_pts = pl.DataFrame({"Observation": obs_x, "Measurement": values.tolist(), "_row_id": row_ids})
-    x_enc = alt.X("Observation:Q", title="Observation", scale=alt.Scale(domain=x_domain))
-    y_enc = alt.Y("Measurement:Q", title=meas_label, scale=alt.Scale(domain=y_domain))
+    x_enc = alt.X(
+        "Observation:Q",
+        title="Observation",
+        scale=alt.Scale(domain=x_domain, nice=False),
+        axis=x_axis_obj,
+    )
+    y_scale = alt.Scale(domain=y_domain, nice=False)
+    y_enc = alt.Y("Measurement:Q", title=meas_label, scale=y_scale)
+    col_enc = alt.Color(
+        "series:N",
+        title="Reference",
+        scale=alt.Scale(domain=series_levels, range=series_colors),
+        legend=alt.Legend(title="Reference", labelLimit=200),
+    )
 
     layers: list[alt.Chart] = []
-    # Reference horizontal rules
-    for item in hlines:
-        kw: dict[str, Any] = {"color": item["color"], "strokeWidth": 1.5, "clip": True}
-        if item["dash"] == "dotted":
-            kw["strokeDash"] = [2, 3]
-        elif item["dash"] == "dashed":
-            kw["strokeDash"] = [6, 4]
-        layers.append(
-            alt.Chart(pl.DataFrame({"y": [float(item["y"])]}))
-            .mark_rule(**kw)
-            .encode(y=alt.Y("y:Q", title=meas_label, scale=alt.Scale(domain=y_domain)))
-        )
 
-    # Series line
+    # Series line & interactive points
     layers.append(
         alt.Chart(df_pts)
-        .mark_line(strokeWidth=1.6, clip=True)
+        .mark_line(strokeWidth=1.5, clip=True)
         .encode(x=x_enc, y=y_enc)
     )
 
@@ -837,23 +835,28 @@ def _build_type1_run_chart(
             .add_params(sel)
         )
 
-    # Right-side labels
-    lbl_rows = [
-        {"x": x_max + max(0.3, x_max * 0.03), "y": py, "label": item["label"], "color": item["color"]}
-        for item, py in zip(sorted_lbls, placed_y)
-    ]
-    df_lbl = pl.DataFrame(lbl_rows)
-    layers.append(
-        alt.Chart(df_lbl)
-        .mark_text(align="left", baseline="middle", fontSize=11, fontWeight="bold", clip=True)
-        .encode(
-            x=alt.X("x:Q", title="Observation", scale=alt.Scale(domain=x_domain)),
-            y=alt.Y("y:Q", title=meas_label, scale=alt.Scale(domain=y_domain)),
-            text="label:N",
-            color=alt.Color("color:N", scale=None, legend=None),
+    # Reference horizontal rules keyed to a clean external right-side legend (theme-safe in Light & Dark)
+    for dash_style, stroke_dash in (("solid", None), ("dotted", [2, 3]), ("dashed", [6, 4])):
+        sub_rows = [r for r in ref_rows if r["dash"] == dash_style]
+        if not sub_rows:
+            continue
+        kw: dict[str, Any] = {"strokeWidth": 1.6 if dash_style == "solid" else 1.5, "clip": True}
+        if stroke_dash is not None:
+            kw["strokeDash"] = stroke_dash
+        layers.append(
+            alt.Chart(pl.DataFrame(sub_rows))
+            .mark_rule(**kw)
+            .encode(
+                y=alt.Y("y:Q", title=meas_label, scale=y_scale),
+                color=col_enc,
+                tooltip=[
+                    alt.Tooltip("series:N", title="Reference"),
+                    alt.Tooltip("y:Q", title=meas_label, format=".4g"),
+                ],
+            )
         )
-    )
-    return alt.layer(*layers).properties(width=580, height=340)
+
+    return alt.layer(*layers).resolve_scale(color="shared").resolve_legend(color="shared").properties(width=580, height=340)
 
 
 def _compute_hist_edges(values: np.ndarray, bin_type: str, manual_bins: int) -> np.ndarray:
@@ -1802,7 +1805,14 @@ def msa_gauge_rr(data: jasp.Dataset, opts: MsaGaugeRROptions) -> jasp.Report:
             calc_r = control_chart_calculations(
                 wide_mat, "R", rule_list=rule_r, stages=stage_ops, stages_separate_calculation=False, stages_as_runs=False
             )
-            report.plot("report_r_chart", "Range chart by operator", build_control_chart_plot(calc_r, "R"), width=620, height=320)
+            ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
+            report.plot(
+                "report_r_chart",
+                "Range chart by operator",
+                build_control_chart_plot(calc_r, "R", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+                width=620,
+                height=320,
+            )
         if opts.report_measurements_by_operator_plot and not is_type3:
             op_chart = _build_measurements_by_operator_chart(op_vals, values, op_levels, op_label=op_label, is_type3=is_type3)
             report.plot("report_by_operator", "Measurements by operator", op_chart, width=440, height=300)
@@ -1810,7 +1820,14 @@ def msa_gauge_rr(data: jasp.Dataset, opts: MsaGaugeRROptions) -> jasp.Report:
             calc_x = control_chart_calculations(
                 wide_mat, "xBar", rule_list=rule_xbar, stages=stage_ops, xbar_sd_type="r", stages_separate_calculation=False, stages_as_runs=False
             )
-            report.plot("report_xbar_chart", "Average chart by operator", build_control_chart_plot(calc_x, "xBar"), width=620, height=320)
+            ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
+            report.plot(
+                "report_xbar_chart",
+                "Average chart by operator",
+                build_control_chart_plot(calc_x, "xBar", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+                width=620,
+                height=320,
+            )
         if opts.report_part_by_operator_plot and not is_type3:
             int_chart = _build_interaction_chart(_cell_means_records(), part_levels, op_levels, part_label=part_label, op_label=op_label, is_type3=is_type3)
             report.plot("report_interaction", "Part by operator interaction", int_chart, width=540, height=300)
@@ -1923,7 +1940,13 @@ def msa_gauge_rr(data: jasp.Dataset, opts: MsaGaugeRROptions) -> jasp.Report:
             wide_mat, "R", rule_list=rule_r, stages=stage_ops, stages_separate_calculation=False, stages_as_runs=False
         )
         ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
-        report.plot("r_chart_plot", "Range chart by operator", build_control_chart_plot(calc_r, "R"), width=620, height=340)
+        report.plot(
+            "r_chart_plot",
+            "Range chart by operator",
+            build_control_chart_plot(calc_r, "R", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+            width=620,
+            height=340,
+        )
         _emit_control_chart_table(report, "r_chart_table", calc_r, "R", stage_title=op_label, table_labels=ordered_part_lbls)
 
     # X-bar chart by operator (omitted for Type 3)
@@ -1932,7 +1955,13 @@ def msa_gauge_rr(data: jasp.Dataset, opts: MsaGaugeRROptions) -> jasp.Report:
             wide_mat, "xBar", rule_list=rule_xbar, stages=stage_ops, xbar_sd_type="r", stages_separate_calculation=False, stages_as_runs=False
         )
         ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
-        report.plot("xbar_chart_plot", "Average chart by operator", build_control_chart_plot(calc_x, "xBar"), width=620, height=340)
+        report.plot(
+            "xbar_chart_plot",
+            "Average chart by operator",
+            build_control_chart_plot(calc_x, "xBar", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+            width=620,
+            height=340,
+        )
         _emit_control_chart_table(report, "xbar_chart_table", calc_x, "xBar", stage_title=op_label, table_labels=ordered_part_lbls)
 
     # Scatter plot of operators
@@ -2334,7 +2363,14 @@ def msa_gauge_rr_nonrep(data: jasp.Dataset, opts: MsaGaugeRRNonRepOptions) -> ja
             calc_r = control_chart_calculations(
                 wide_mat, "R", rule_list=rule_r, stages=stage_ops, stages_separate_calculation=False, stages_as_runs=False
             )
-            report.plot("report_r_chart", "Range chart by operator", build_control_chart_plot(calc_r, "R"), width=620, height=320)
+            ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
+            report.plot(
+                "report_r_chart",
+                "Range chart by operator",
+                build_control_chart_plot(calc_r, "R", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+                width=620,
+                height=320,
+            )
         if opts.report_measurements_by_operator_plot:
             op_chart = _build_measurements_by_operator_chart(op_vals, values, op_levels, op_label=op_label)
             report.plot("report_by_operator", "Measurements by operator", op_chart, width=440, height=300)
@@ -2342,7 +2378,14 @@ def msa_gauge_rr_nonrep(data: jasp.Dataset, opts: MsaGaugeRRNonRepOptions) -> ja
             calc_x = control_chart_calculations(
                 wide_mat, "xBar", rule_list=rule_xbar, stages=stage_ops, xbar_sd_type="r", stages_separate_calculation=False, stages_as_runs=False
             )
-            report.plot("report_xbar_chart", "Average chart by operator", build_control_chart_plot(calc_x, "xBar"), width=620, height=320)
+            ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
+            report.plot(
+                "report_xbar_chart",
+                "Average chart by operator",
+                build_control_chart_plot(calc_x, "xBar", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+                width=620,
+                height=320,
+            )
         if opts.report_traffic_light_chart:
             tl = _build_traffic_light_chart(res["trafficStudy"], res["trafficTol"], show_study=True, show_tol=opts.tolerance)
             report.plot("report_traffic_light", "Traffic light chart", tl, width=560, height=260 if opts.tolerance else 130)
@@ -2418,7 +2461,13 @@ def msa_gauge_rr_nonrep(data: jasp.Dataset, opts: MsaGaugeRRNonRepOptions) -> ja
             wide_mat, "R", rule_list=rule_r, stages=stage_ops, stages_separate_calculation=False, stages_as_runs=False
         )
         ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
-        report.plot("r_chart_plot", "Range chart by operator", build_control_chart_plot(calc_r, "R"), width=620, height=340)
+        report.plot(
+            "r_chart_plot",
+            "Range chart by operator",
+            build_control_chart_plot(calc_r, "R", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+            width=620,
+            height=340,
+        )
         _emit_control_chart_table(report, "r_chart_table", calc_r, "R", stage_title=op_label, table_labels=ordered_part_lbls)
 
     if opts.x_bar_chart:
@@ -2426,7 +2475,13 @@ def msa_gauge_rr_nonrep(data: jasp.Dataset, opts: MsaGaugeRRNonRepOptions) -> ja
             wide_mat, "xBar", rule_list=rule_xbar, stages=stage_ops, xbar_sd_type="r", stages_separate_calculation=False, stages_as_runs=False
         )
         ordered_part_lbls = qc_labels_in_stage_order(row_parts, stage_ops)
-        report.plot("xbar_chart_plot", "Average chart by operator", build_control_chart_plot(calc_x, "xBar"), width=620, height=340)
+        report.plot(
+            "xbar_chart_plot",
+            "Average chart by operator",
+            build_control_chart_plot(calc_x, "xBar", x_axis_title=part_label, axis_labels=ordered_part_lbls),
+            width=620,
+            height=340,
+        )
         _emit_control_chart_table(report, "xbar_chart_table", calc_x, "xBar", stage_title=op_label, table_labels=ordered_part_lbls)
 
     if opts.part_measurement_plot:
@@ -2633,21 +2688,16 @@ def _build_linearity_bias_plot(res: dict[str, Any], row_ids: list[int]) -> alt.L
         y_needed.extend(reg["gridLo"])
         y_needed.extend(reg["gridHi"])
 
-    y_lo_default = min(raw_biases)
-    y_hi_default = max(raw_biases) * 2.0
-    if min(y_needed) < y_lo_default or max(y_needed) > y_hi_default or y_hi_default <= y_lo_default:
-        ymin, ymax = min(y_needed), max(y_needed)
-        pad = (ymax - ymin) * 0.08 if ymax > ymin else 0.5
-        y_domain = [ymin - pad, ymax + pad]
-    else:
-        y_domain = [y_lo_default, y_hi_default]
+    ymin, ymax = min(y_needed), max(y_needed)
+    pad = (ymax - ymin) * 0.10 if ymax > ymin else 0.5
+    y_domain = [ymin - pad, ymax + pad]
 
     x_min, x_max = min(raw_refs), max(raw_refs)
     x_pad = (x_max - x_min) * 0.08 if x_max > x_min else 1.0
     x_domain = [x_min - x_pad, x_max + x_pad]
 
-    x_scale = alt.Scale(domain=x_domain)
-    y_scale = alt.Scale(domain=y_domain)
+    x_scale = alt.Scale(domain=x_domain, nice=False)
+    y_scale = alt.Scale(domain=y_domain, nice=False)
 
     layers: list[alt.Chart] = [
         alt.Chart(pl.DataFrame({"y": [0.0]}))
@@ -4368,7 +4418,7 @@ def msa_test_retest(data: jasp.Dataset, opts: MsaTestRetestOptions) -> jasp.Repo
         report.plot(
             "r_chart_plot",
             "Range chart by part",
-            build_control_chart_plot(calc_r, "R", x_axis_title=part_label),
+            build_control_chart_plot(calc_r, "R", x_axis_title=part_label, axis_labels=parts_clean),
             width=600,
             height=340,
         )
